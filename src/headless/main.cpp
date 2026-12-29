@@ -48,6 +48,7 @@ struct NoteEvent {
   int note = 60;
   float velocity = 0.8f;
   bool is_on = true;
+  int channel = 0;
 };
 
 struct AutomationPoint {
@@ -165,10 +166,11 @@ bool parseNoteEventsFromJson(const json& arr, double bpm, int sr, std::vector<No
     else
       vel = std::clamp(vel, 0.01f, 1.0f);
 
+    int channel = std::clamp(ev.value("channel", ev.value("ch", 0)), 0, vital::kNumMidiChannels - 1);
     int on_sample = std::max(0, static_cast<int>(std::llround(start_sec * sr)));
     int off_sample = std::max(on_sample + 64, static_cast<int>(std::llround((start_sec + dur_sec) * sr)));
-    out_events.push_back({ on_sample, note, vel, true });
-    out_events.push_back({ off_sample, note, 0.5f, false });
+    out_events.push_back({ on_sample, note, vel, true, channel });
+    out_events.push_back({ off_sample, note, 0.5f, false, channel });
     max_end_sec = std::max(max_end_sec, start_sec + dur_sec);
   }
   return !out_events.empty();
@@ -2370,9 +2372,9 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
         const NoteEvent& ev = events[ev_i++];
         int offset = std::clamp(ev.sample - pos, 0, n - 1);
         if (ev.is_on)
-          engine->noteOn(ev.note, ev.velocity, offset, 0);
+          engine->noteOn(ev.note, ev.velocity, offset, ev.channel);
         else
-          engine->noteOff(ev.note, ev.velocity, offset, 0);
+          engine->noteOff(ev.note, ev.velocity, offset, ev.channel);
       }
 
       if (nova_bus && has_kick_audio) {

@@ -675,7 +675,7 @@ namespace vital {
   }
 
   void SoundEngine::allNotesOff(int sample, int channel) {
-    modulation_handler_->allNotesOff(channel);
+    modulation_handler_->allNotesOff(sample, channel);
   }
 
   void SoundEngine::allNotesOffRange(int sample, int from_channel, int to_channel) {

@@ -476,7 +476,10 @@ namespace vital {
   }
 
   void VoiceHandler::allNotesOff(int sample, int channel) {
-    pressed_notes_.clear();
+    for (int i = pressed_notes_.size() - 1; i >= 0; --i) {
+      if (getChannel(pressed_notes_[i]) == channel)
+        pressed_notes_.removeAt(i);
+    }
 
     for (Voice* voice : active_voices_) {
       if (voice->state().channel == channel)
@@ -485,7 +488,11 @@ namespace vital {
   }
 
   void VoiceHandler::allNotesOffRange(int sample, int from_channel, int to_channel) {
-    pressed_notes_.clear();
+    for (int i = pressed_notes_.size() - 1; i >= 0; --i) {
+      int channel = getChannel(pressed_notes_[i]);
+      if (channel >= from_channel && channel <= to_channel)
+        pressed_notes_.removeAt(i);
+    }
 
     for (Voice* voice : active_voices_) {
       int channel = voice->state().channel;

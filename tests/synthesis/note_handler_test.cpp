@@ -77,6 +77,46 @@ void NoteHandlerTest::runTest() {
   engine.noteOff(63, 0, 0, 0);
   processAndExpectFinite(&engine);
   processAndExpectQuiet(&engine);
+
+  beginTest("All Notes Off Per Channel");
+  engine.noteOn(60, 1.0f, 0, 0);
+  engine.noteOn(67, 1.0f, 0, 1);
+  processAndExpectFinite(&engine);
+  processAndExpectFinite(&engine);
+  expect(engine.getNumActiveVoices() == 2);
+  expect(engine.getNumPressedNotes() == 2);
+
+  engine.allNotesOff(0, 1);
+  processAndExpectFinite(&engine);
+  processAndExpectFinite(&engine);
+  expect(engine.getNumActiveVoices() == 1);
+  expect(engine.getNumPressedNotes() == 1);
+
+  engine.allNotesOff(0, 0);
+  processAndExpectFinite(&engine);
+  processAndExpectQuiet(&engine);
+  expect(engine.getNumActiveVoices() == 0);
+  expect(engine.getNumPressedNotes() == 0);
+
+  beginTest("All Notes Off Range");
+  engine.noteOn(60, 1.0f, 0, 0);
+  engine.noteOn(64, 1.0f, 0, 2);
+  engine.noteOn(67, 1.0f, 0, 3);
+  processAndExpectFinite(&engine);
+  expect(engine.getNumActiveVoices() == 3);
+  expect(engine.getNumPressedNotes() == 3);
+
+  engine.allNotesOffRange(0, 2, 15);
+  processAndExpectFinite(&engine);
+  processAndExpectFinite(&engine);
+  expect(engine.getNumActiveVoices() == 1);
+  expect(engine.getNumPressedNotes() == 1);
+
+  engine.allNotesOff(0, 0);
+  processAndExpectFinite(&engine);
+  processAndExpectQuiet(&engine);
+  expect(engine.getNumActiveVoices() == 0);
+  expect(engine.getNumPressedNotes() == 0);
 }
 
 static NoteHandlerTest note_handler_test;
