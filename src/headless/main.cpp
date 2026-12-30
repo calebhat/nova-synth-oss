@@ -18,7 +18,16 @@
 #include "load_save.h"
 #include "modulation_connection_processor.h"
 #include "nova_output_bus.h"
+#include "nova_pitch_processor.h"
+#if NOVA_FX_PLUGIN
+#include "nova_neural_timbre.h"
+#endif
 #include "nova_spectral_morph.h"
+#include "nova_studio_fx.h"
+#include "comb_filter.h"
+#include "delay.h"
+#include "reverb.h"
+#include "synth_oscillator.h"
 #include "sound_engine.h"
 #include "synth_base.h"
 #include "synth_parameters.h"
@@ -1713,6 +1722,7 @@ struct RenderJobSpec {
   std::string kick_audio_path;
   std::string vocal_audio_path;
   std::string morph_guide_path;
+  std::string neural_model_path;
 
   bool sr_explicit = false;
   int sr = 48000;
@@ -1861,6 +1871,54 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
   synth.checkOversampling();
   engine->updateAllModulationSwitches();
 
+  // Optional RTNeural/causal JSON model for NovaNeuralTimbreProcessor
+  vital::NovaNeuralTimbreProcessor* nova_neural = engine->getNovaNeuralTimbre();
+  std::string loaded_neural_name;
+  int loaded_neural_layers = 0;
+  if (nova_neural) {
+    if (!spec.neural_model_path.empty()) {
+      File nmf = resolvePath(spec.neural_model_path);
+      std::string nerr;
+      if (!nova_neural->loadModelFile(nmf.getFullPathName().toStdString(), &nerr)) {
+        err = nerr;
+        return 19;
+      }
+      auto ninfo = nova_neural->getModelInfo();
+      loaded_neural_name = ninfo.name;
+      loaded_neural_layers = ninfo.num_layers;
+    }
+    else {
+      nova_neural->clearModel();
+    }
+  }
+
+  // Optional MIDI events driving held-note bitmask for Vocoder Mode 0 & MIDI-Gated Vocal Formant Synth
+  std::vector<NoteEvent> fx_events;
+  double fx_max_midi_end = 0.0;
+  if (spec.has_midi_json)
+    parseNoteEventsFromJson(spec.midi_json, bpm, sr, fx_events, fx_max_midi_end);
+  if (fx_events.empty() && !spec.notes_str.empty()) {
+    std::vector<int> notes = parseSimpleNotes(String(spec.notes_str));
+    for (int n : notes) {
+      fx_events.push_back({ 0, n, 0.85f, true, 0 });
+      fx_events.push_back({ in_len + static_cast<int>(std::llround(tail_sec_fx * sr)), n, 0.0f, false, 0 });
+    }
+  }
+  std::stable_sort(fx_events.begin(), fx_events.end(), [](const NoteEvent& a, const NoteEvent& b) {
+    if (a.sample != b.sample)
+      return a.sample < b.sample;
+    return (!a.is_on && b.is_on);
+  });
+  std::atomic<uint64_t> fx_held_lo{0ULL};
+  std::atomic<uint64_t> fx_held_hi{0ULL};
+  vital::NovaPitchProcessor* nova_pitch_fx = engine->getNovaPitchProcessor();
+  if (nova_pitch_fx)
+    nova_pitch_fx->setHeldNoteMaskPtr(&fx_held_lo, &fx_held_hi);
+  struct FxHeldPtrGuard {
+    vital::NovaPitchProcessor* p;
+    ~FxHeldPtrGuard() { if (p) p->setHeldNoteMaskPtr(nullptr, nullptr); }
+  } fx_held_guard{nova_pitch_fx};
+
   double dsp_ms_acc = 0.0;
   auto renderFxBuf = [&](int max_samples, std::vector<float>& out_l, std::vector<float>& out_r,
                          double& rms_db, double& peak_db) {
@@ -1885,6 +1943,11 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
       nova_morph->clearSidechainActive();
 
     size_t cc_idx = 0;
+    size_t fx_ev_idx = 0;
+    uint64_t cur_lo = 0ULL;
+    uint64_t cur_hi = 0ULL;
+    fx_held_lo.store(0ULL, std::memory_order_relaxed);
+    fx_held_hi.store(0ULL, std::memory_order_relaxed);
     if (!automation.empty())
       automation.applyAtBlock(synth, 0.0, 0, 0, cc_idx, false);
 
@@ -1909,6 +1972,20 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
     float pk = 0.0f;
     for (int pos = 0; pos < total; pos += kBlk) {
       int n = std::min(kBlk, total - pos);
+      while (fx_ev_idx < fx_events.size() && fx_events[fx_ev_idx].sample < pos + n) {
+        const auto& ev = fx_events[fx_ev_idx++];
+        int note = std::clamp(ev.note, 0, 127);
+        if (ev.is_on && ev.velocity > 0.0f) {
+          if (note < 64) cur_lo |= (1ULL << note);
+          else cur_hi |= (1ULL << (note - 64));
+        }
+        else {
+          if (note < 64) cur_lo &= ~(1ULL << note);
+          else cur_hi &= ~(1ULL << (note - 64));
+        }
+      }
+      fx_held_lo.store(cur_lo, std::memory_order_relaxed);
+      fx_held_hi.store(cur_hi, std::memory_order_relaxed);
       if (!automation.empty())
         automation.applyAtBlock(synth, pos * inv_sr, pos, n, cc_idx, true);
 
@@ -2308,6 +2385,54 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
   synth.checkOversampling();
   engine->updateAllModulationSwitches();
 
+  // Optional RTNeural/causal JSON model for NovaNeuralTimbreProcessor
+  vital::NovaNeuralTimbreProcessor* nova_neural = engine->getNovaNeuralTimbre();
+  std::string loaded_neural_name;
+  int loaded_neural_layers = 0;
+  if (nova_neural) {
+    if (!spec.neural_model_path.empty()) {
+      File nmf = resolvePath(spec.neural_model_path);
+      std::string nerr;
+      if (!nova_neural->loadModelFile(nmf.getFullPathName().toStdString(), &nerr)) {
+        err = nerr;
+        return 19;
+      }
+      auto ninfo = nova_neural->getModelInfo();
+      loaded_neural_name = ninfo.name;
+      loaded_neural_layers = ninfo.num_layers;
+    }
+    else {
+      nova_neural->clearModel();
+    }
+  }
+
+  // Optional MIDI events driving held-note bitmask for Vocoder Mode 0 & MIDI-Gated Vocal Formant Synth
+  std::vector<NoteEvent> fx_events;
+  double fx_max_midi_end = 0.0;
+  if (spec.has_midi_json)
+    parseNoteEventsFromJson(spec.midi_json, bpm, sr, fx_events, fx_max_midi_end);
+  if (fx_events.empty() && !spec.notes_str.empty()) {
+    std::vector<int> notes = parseSimpleNotes(String(spec.notes_str));
+    for (int n : notes) {
+      fx_events.push_back({ 0, n, 0.85f, true, 0 });
+      fx_events.push_back({ in_len + static_cast<int>(std::llround(tail_sec_fx * sr)), n, 0.0f, false, 0 });
+    }
+  }
+  std::stable_sort(fx_events.begin(), fx_events.end(), [](const NoteEvent& a, const NoteEvent& b) {
+    if (a.sample != b.sample)
+      return a.sample < b.sample;
+    return (!a.is_on && b.is_on);
+  });
+  std::atomic<uint64_t> fx_held_lo{0ULL};
+  std::atomic<uint64_t> fx_held_hi{0ULL};
+  vital::NovaPitchProcessor* nova_pitch_fx = engine->getNovaPitchProcessor();
+  if (nova_pitch_fx)
+    nova_pitch_fx->setHeldNoteMaskPtr(&fx_held_lo, &fx_held_hi);
+  struct FxHeldPtrGuard {
+    vital::NovaPitchProcessor* p;
+    ~FxHeldPtrGuard() { if (p) p->setHeldNoteMaskPtr(nullptr, nullptr); }
+  } fx_held_guard{nova_pitch_fx};
+
   static constexpr int kBlockSize = 128;
   static constexpr int kPreRollSamples = 256;
   double inv_sr = 1.0 / static_cast<double>(sr);
@@ -2343,6 +2468,11 @@ int executeRenderJob(WorkerState& ws, const RenderJobSpec& spec, json& out_repor
       nova_morph->clearSidechainActive();
 
     size_t cc_idx = 0;
+    size_t fx_ev_idx = 0;
+    uint64_t cur_lo = 0ULL;
+    uint64_t cur_hi = 0ULL;
+    fx_held_lo.store(0ULL, std::memory_order_relaxed);
+    fx_held_hi.store(0ULL, std::memory_order_relaxed);
     if (!automation.empty())
       automation.applyAtBlock(synth, 0.0, 0, 0, cc_idx, false);
 
@@ -2586,6 +2716,8 @@ bool parseJobFromNdjson(const json& req, const std::string& default_patch, Rende
     spec.vocal_audio_path = req["vocal_audio"].get<std::string>();
   if (req.count("morph_guide") && req["morph_guide"].is_string())
     spec.morph_guide_path = req["morph_guide"].get<std::string>();
+  if (req.count("neural_model") && req["neural_model"].is_string())
+    spec.neural_model_path = req["neural_model"].get<std::string>();
 
   if (req.count("sr") && req["sr"].is_number()) {
     spec.sr_explicit = true;
@@ -2755,6 +2887,146 @@ int main(int argc, const char* argv[]) {
   bool worker_mode = hasFlag(argc, argv, nullptr, "--worker");
   String audio_in_arg = getArgValue(argc, argv, nullptr, "--audio-in");
   bool bench_v131 = hasFlag(argc, argv, nullptr, "--bench-v131");
+  bool bench_perf = hasFlag(argc, argv, nullptr, "--bench");
+
+  if (bench_perf) {
+    auto readProcKb = [](const char* key) -> long {
+      std::ifstream f("/proc/self/status");
+      std::string line;
+      while (std::getline(f, line)) {
+        if (line.rfind(key, 0) == 0) {
+          size_t pos = line.find_first_of("0123456789");
+          if (pos != std::string::npos)
+            return std::strtol(line.c_str() + pos, nullptr, 10);
+        }
+      }
+      return -1;
+    };
+
+    const long base_rss_kb = readProcKb("VmRSS:");
+    const long base_anon_kb = readProcKb("RssAnon:");
+    const long base_data_kb = readProcKb("VmData:");
+
+    constexpr int kSr = 48000;
+    constexpr int kBlk = vital::kMaxBufferSize; // 128 (matches SynthPlugin sub-block size)
+    constexpr int kBlocks = (10 * kSr) / kBlk; // 10 seconds of stopped-transport silence
+    constexpr int kN = 8;
+
+    auto initOne = [&](HeadlessSynth& s) {
+      s.loadInitPreset();
+      vital::SoundEngine* e = s.getEngine();
+      e->setSampleRate(kSr);
+      e->setBpm(128.0f);
+      e->setTransport(0.0, false);
+      e->setStatusUpdatesEnabled(false);
+    };
+
+    std::vector<std::unique_ptr<HeadlessSynth>> synths;
+    synths.reserve(kN);
+    synths.push_back(std::make_unique<HeadlessSynth>());
+    initOne(*synths[0]);
+
+    const long one_rss_kb = readProcKb("VmRSS:");
+    const long one_anon_kb = readProcKb("RssAnon:");
+    const long one_data_kb = readProcKb("VmData:");
+
+    // Measure idle silence CPU across 10s of 256-sample blocks on instance 0
+    std::vector<vital::poly_float> sil_in(kBlk, 0.0f);
+    double engine_idle_ms = 0.0;
+    double gate_idle_ms = 0.0;
+    {
+      vital::SoundEngine* e = synths[0]->getEngine();
+      auto t0 = std::chrono::steady_clock::now();
+      for (int b = 0; b < kBlocks; ++b) {
+        e->setTransport(0.0, false);
+#if NOVA_FX_PLUGIN
+        e->processWithInput(sil_in.data(), kBlk);
+#else
+        e->process(kBlk);
+#endif
+      }
+      auto t1 = std::chrono::steady_clock::now();
+      engine_idle_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+      // Also simulate SynthPlugin stopped-transport -96 dBFS scan + early return gate
+      constexpr float kGateThr = 1.584893e-5f;
+      volatile float sink = 0.0f;
+      auto t2 = std::chrono::steady_clock::now();
+      for (int b = 0; b < kBlocks; ++b) {
+        float pk = 0.0f;
+        for (int i = 0; i < kBlk; ++i) {
+          float al = std::abs(sil_in[static_cast<size_t>(i)][0]);
+          float ar = std::abs(sil_in[static_cast<size_t>(i)][1]);
+          if (al > pk) pk = al;
+          if (ar > pk) pk = ar;
+        }
+        if (pk <= kGateThr) {
+          sink = pk;
+        }
+      }
+      auto t3 = std::chrono::steady_clock::now();
+      gate_idle_ms = std::chrono::duration<double, std::milli>(t3 - t2).count();
+      (void)sink;
+    }
+
+    for (int i = 1; i < kN; ++i) {
+      synths.push_back(std::make_unique<HeadlessSynth>());
+      initOne(*synths[static_cast<size_t>(i)]);
+    }
+
+    const long n_rss_kb = readProcKb("VmRSS:");
+    const long n_anon_kb = readProcKb("RssAnon:");
+    const long n_data_kb = readProcKb("VmData:");
+
+    const double per_inst_rss_mb = static_cast<double>(n_rss_kb - one_rss_kb) / ((kN - 1) * 1024.0);
+    const double per_inst_anon_mb = static_cast<double>(n_anon_kb - one_anon_kb) / ((kN - 1) * 1024.0);
+    const double per_inst_data_mb = static_cast<double>(n_data_kb - one_data_kb) / ((kN - 1) * 1024.0);
+
+    json out = {
+      {"ok", true},
+#if NOVA_FX_PLUGIN
+      {"plugin", "NOVASynthFX"},
+#else
+      {"plugin", "NOVASynth"},
+#endif
+      {"sample_rate", kSr},
+      {"block_size", kBlk},
+      {"instances", kN},
+      {"sizeof_bytes", {
+        {"SoundEngine", sizeof(vital::SoundEngine)},
+        {"SynthOscillator", sizeof(vital::SynthOscillator)},
+        {"NovaPitchProcessor", sizeof(vital::NovaPitchProcessor)},
+        {"NovaSpectralMorphProcessor", sizeof(vital::NovaSpectralMorphProcessor)},
+        {"NovaStudioFxProcessor", sizeof(vital::NovaStudioFxProcessor)},
+        {"NovaOutputBus", sizeof(vital::NovaOutputBus)},
+        {"CombFilter", sizeof(vital::CombFilter)},
+        {"Reverb", sizeof(vital::Reverb)},
+        {"StereoDelay", sizeof(vital::StereoDelay)}
+      }},
+      {"mem_mb", {
+        {"base_rss", std::round(base_rss_kb / 1024.0 * 100.0) / 100.0},
+        {"one_rss", std::round(one_rss_kb / 1024.0 * 100.0) / 100.0},
+        {"one_anon", std::round(one_anon_kb / 1024.0 * 100.0) / 100.0},
+        {"one_data", std::round(one_data_kb / 1024.0 * 100.0) / 100.0},
+        {"n_rss", std::round(n_rss_kb / 1024.0 * 100.0) / 100.0},
+        {"n_anon", std::round(n_anon_kb / 1024.0 * 100.0) / 100.0},
+        {"n_data", std::round(n_data_kb / 1024.0 * 100.0) / 100.0},
+        {"delta_1_rss", std::round((one_rss_kb - base_rss_kb) / 1024.0 * 100.0) / 100.0},
+        {"delta_1_anon", std::round((one_anon_kb - base_anon_kb) / 1024.0 * 100.0) / 100.0},
+        {"per_inst_rss_2_to_8", std::round(per_inst_rss_mb * 100.0) / 100.0},
+        {"per_inst_anon_2_to_8", std::round(per_inst_anon_mb * 100.0) / 100.0},
+        {"per_inst_data_2_to_8", std::round(per_inst_data_mb * 100.0) / 100.0}
+      }},
+      {"idle_10s_silence", {
+        {"engine_ms", std::round(engine_idle_ms * 1000.0) / 1000.0},
+        {"engine_cpu_pct", std::round((engine_idle_ms / 10000.0) * 100.0 * 1000.0) / 1000.0},
+        {"gate_ms", std::round(gate_idle_ms * 1000.0) / 1000.0},
+        {"gate_cpu_pct", std::round((gate_idle_ms / 10000.0) * 100.0 * 1000.0) / 1000.0}
+      }}
+    };
+    std::cout << out.dump(2) << "\n";
+    return 0;
+  }
 
 #if !NOVA_FX_PLUGIN
   if (!audio_in_arg.isEmpty() && !worker_mode) {
@@ -2954,6 +3226,7 @@ int main(int argc, const char* argv[]) {
   spec.kick_audio_path = getArgValue(argc, argv, nullptr, "--kick-audio").toStdString();
   spec.vocal_audio_path = getArgValue(argc, argv, nullptr, "--vocal-audio").toStdString();
   spec.morph_guide_path = getArgValue(argc, argv, nullptr, "--morph-guide").toStdString();
+  spec.neural_model_path = getArgValue(argc, argv, nullptr, "--neural-model").toStdString();
 
   String params_arg = getArgValue(argc, argv, nullptr, "--params");
   if (!params_arg.isEmpty()) {

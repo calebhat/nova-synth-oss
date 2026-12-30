@@ -539,14 +539,14 @@ void FullInterface::resized() {
   float ratio = width_ratio * display_scale_;
   float height_ratio = getHeight() / (1.0f * vital::kDefaultWindowHeight);
   if (width_ratio > height_ratio + 1.0f / vital::kDefaultWindowHeight) {
-    ratio = height_ratio;
-    width = height_ratio * vital::kDefaultWindowWidth * display_scale_;
-    left = (getWidth() - width) / 2;
+    ratio = height_ratio * display_scale_;
+    width = static_cast<int>(std::ceil(height_ratio * vital::kDefaultWindowWidth * display_scale_));
+    left = (static_cast<int>(std::ceil(getWidth() * display_scale_)) - width) / 2;
   }
   if (height_ratio > width_ratio + 1.0f / vital::kDefaultWindowHeight) {
-    ratio = width_ratio;
-    height = ratio * vital::kDefaultWindowHeight * display_scale_;
-    top = (getHeight() - height) / 2;
+    ratio = width_ratio * display_scale_;
+    height = static_cast<int>(std::ceil(width_ratio * vital::kDefaultWindowHeight * display_scale_));
+    top = (static_cast<int>(std::ceil(getHeight() * display_scale_)) - height) / 2;
   }
 
   setSizeRatio(ratio);
@@ -669,7 +669,7 @@ Rectangle<int> FullInterface::layoutSynth(int left, int top, int width, int heig
   Rectangle<int> full_content_bounds(content_x, content_top, content_width, main_height);
   zone_rects_[0] = setup_tab ? Rectangle<int>() : synth_zone;
   zone_rects_[1] = setup_tab ? Rectangle<int>() : mod_zone;
-  Rectangle<int> browse_bounds(content_x, content_top, left + width - content_x, main_height);
+  Rectangle<int> browse_bounds(content_x, content_top, content_width, main_height);
 
   if (perform_section_)
     perform_section_->setBounds(synth_inner);
@@ -688,7 +688,7 @@ Rectangle<int> FullInterface::layoutSynth(int left, int top, int width, int heig
                                   content_width - bend_width - gutter, macro_height);
     zone_rects_[0] = hero_zone;
     zone_rects_[1] = Rectangle<int>();
-    browse_bounds = Rectangle<int>(content_x, content_top, left + width - content_x, hero_height);
+    browse_bounds = Rectangle<int>(content_x, content_top, content_width, hero_height);
 
     // Guarantee non-Play panels stay hidden before FullInterface::resized() bakes background_image_.
     if (synthesis_interface_)
@@ -745,7 +745,7 @@ Rectangle<int> FullInterface::layoutFx(int left, int top, int width, int height,
   voice_section_->setBounds(Rectangle<int>());
   portamento_section_->setBounds(Rectangle<int>());
 
-  Rectangle<int> browse_bounds(content_x, content_top, left + width - content_x, content_height);
+  Rectangle<int> browse_bounds(content_x, content_top, content_width, content_height);
   zone_rects_[0] = Rectangle<int>();
   zone_rects_[1] = Rectangle<int>();
 
@@ -760,7 +760,7 @@ Rectangle<int> FullInterface::layoutFx(int left, int top, int width, int height,
     nova_bus_section_->setBounds(hero_zone.getRight() + gutter, content_top, snapshot_width, hero_height);
     extra_mod_section_->setBounds(content_x, macro_y, content_width, macro_height);
     zone_rects_[0] = hero_zone;
-    browse_bounds = Rectangle<int>(content_x, content_top, left + width - content_x, hero_height);
+    browse_bounds = Rectangle<int>(content_x, content_top, content_width, hero_height);
   }
   else {
     if (perform_section_)
@@ -776,10 +776,12 @@ Rectangle<int> FullInterface::layoutFx(int left, int top, int width, int height,
 void FullInterface::layoutFxBottomRow() {
   if (fx_bottom_row_.isEmpty())
     return;
-  // Fixed bottom dock across Tabs 1..4 (never shifts widths or hides Output Bus when switching tabs).
-  int bus_width = static_cast<int>(std::round(472.0f * getSizeRatio()));
-  int gap = static_cast<int>(std::round(12.0f * getSizeRatio()));
-  int macro_w = std::max(200, fx_bottom_row_.getWidth() - bus_width - gap);
+  // Fixed bottom dock across Tabs 1..4 (never shifts widths or overlaps when narrow).
+  float r = getSizeRatio();
+  int gap = std::max(2, static_cast<int>(std::round(12.0f * r)));
+  int bus_width = std::min(static_cast<int>(std::round(472.0f * r)),
+                           std::max(1, (fx_bottom_row_.getWidth() - gap) / 2));
+  int macro_w = std::max(1, fx_bottom_row_.getWidth() - bus_width - gap);
   extra_mod_section_->setBounds(fx_bottom_row_.withWidth(macro_w));
   nova_bus_section_->setBounds(fx_bottom_row_.withTrimmedLeft(fx_bottom_row_.getWidth() - bus_width));
 }

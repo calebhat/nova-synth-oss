@@ -223,14 +223,14 @@ class VoiceSettings : public SynthSection {
       int width = std::max(1, getWidth() - 2 * widget_margin);
       int x = widget_margin;
       int y = title_width + widget_margin;
-      int avail_h = std::max(120, getHeight() - y - widget_margin);
+      int avail_h = std::max(1, getHeight() - y - widget_margin);
 
-      // Balanced 5-row vertical distribution so no Select or scrub box ever crushes to 14px.
-      int gap = std::max(4, widget_margin);
+      // Balanced 5-row vertical distribution scaled cleanly across 0.60x..2.0x.
+      int gap = std::max(2, widget_margin);
       int total_gaps = 4 * gap;
-      int usable = std::max(100, avail_h - total_gaps);
-      int mpe_height = std::clamp(usable / 6, 24, std::max(28, static_cast<int>(findValue(Skin::kTextButtonHeight))));
-      int row_h = std::max(26, (usable - mpe_height) / 4);
+      int usable = std::max(5, avail_h - total_gaps);
+      int mpe_height = std::clamp(usable / 6, 12, std::max(12, static_cast<int>(findValue(Skin::kTextButtonHeight))));
+      int row_h = std::max(12, (usable - mpe_height) / 4);
 
       voice_priority_->setBounds(x, y, width, row_h);
       int y1 = voice_priority_->getBottom() + gap;
@@ -241,7 +241,7 @@ class VoiceSettings : public SynthSection {
       mpe_enabled_->setBounds(x, y3, width, mpe_height);
 
       int voice_y = mpe_enabled_->getBottom() + gap;
-      int final_voice_h = std::max(24, getHeight() - widget_margin - voice_y);
+      int final_voice_h = std::max(12, getHeight() - widget_margin - voice_y);
       int width_left = (width - gap) / 2;
       voice_tune_->setBounds(x, voice_y, width_left, final_voice_h);
 
@@ -342,10 +342,10 @@ class OversampleSettings : public SynthSection {
       int width = getWidth() - 2 * widget_margin;
       int x = widget_margin;
       int y = title_width + widget_margin;
-      int avail_h = std::max(96, getHeight() - y - widget_margin);
-      int gap = std::max(4, widget_margin);
-      int max_btn_h = std::max(28, static_cast<int>(std::round(44.0f * size_ratio_)));
-      int btn_h = std::min(max_btn_h, std::max(22, (avail_h - 3 * gap) / 4));
+      int avail_h = std::max(4, getHeight() - y - widget_margin);
+      int gap = std::max(2, widget_margin);
+      int max_btn_h = std::max(12, static_cast<int>(std::round(44.0f * size_ratio_)));
+      int btn_h = std::min(max_btn_h, std::max(8, (avail_h - 3 * gap) / 4));
       int total_h = 4 * btn_h + 3 * gap;
       int start_y = y + std::max(0, (avail_h - total_h) / 2);
 
@@ -462,10 +462,10 @@ class DisplaySettings : public SynthSection {
       int x = widget_margin;
 
       int y = title_width + widget_margin;
-      int avail_h = std::max(60, getHeight() - y - widget_margin);
-      int gap = std::max(6, widget_margin);
-      int max_row_h = std::max(34, static_cast<int>(std::round(56.0f * size_ratio_)));
-      int row_h = std::min(max_row_h, std::max(26, (avail_h - gap) / 2));
+      int avail_h = std::max(4, getHeight() - y - widget_margin);
+      int gap = std::max(3, widget_margin);
+      int max_row_h = std::max(14, static_cast<int>(std::round(56.0f * size_ratio_)));
+      int row_h = std::min(max_row_h, std::max(12, (avail_h - gap) / 2));
       int total_h = 2 * row_h + gap;
       int start_y = y + std::max(0, (avail_h - total_h) / 2);
 
@@ -642,15 +642,12 @@ void MasterControlsInterface::resized() {
 
   int settings_height = std::max(0, getHeight() - settings_top);
   if (!is_synth) {
-    // FX Rack Setup: hide irrelevant synth Voice panel; give Oversampling + Display crisp proportions
-    // on a 28% left column and give Analysis Oscilloscope/Spectrogram the full remaining 72% width.
+    // FX Rack Setup: hide irrelevant synth Voice panel; fill column height cleanly (zero dead void).
     voice_settings_->setVisible(false);
     voice_settings_->setBounds(0, 0, 0, 0);
-    int left_w = std::max(220, static_cast<int>(std::round(getWidth() * 0.28f)));
-    int os_h = std::min(static_cast<int>(std::round(256.0f * size_ratio_)),
-                        std::max(160, static_cast<int>(std::round(settings_height * 0.56f))));
-    int disp_h = std::min(static_cast<int>(std::round(188.0f * size_ratio_)),
-                          std::max(110, settings_height - os_h - padding));
+    int left_w = std::max(1, static_cast<int>(std::round(getWidth() * 0.28f)));
+    int os_h = std::max(1, static_cast<int>(std::round((settings_height - padding) * 0.58f)));
+    int disp_h = std::max(1, settings_height - os_h - padding);
     oversample_settings_->setBounds(0, settings_top, left_w, os_h);
     display_settings_->setBounds(0, oversample_settings_->getBottom() + padding, left_w, disp_h);
 

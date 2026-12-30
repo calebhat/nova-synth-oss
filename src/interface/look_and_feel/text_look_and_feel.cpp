@@ -66,25 +66,25 @@ void TextLookAndFeel::drawRotarySlider(Graphics& g, int x, int y, int width, int
     g.setColour(hovered ? Colour(0x44ffffff) : Colour(0x1effffff));
     g.drawRoundedRectangle(box, rounding, 1.0f);
 
-    int arrow_zone = std::clamp(static_cast<int>(std::round(height * 0.52f)), 12, 20);
-    int left_pad = std::max(5, static_cast<int>(std::round(width * 0.06f)));
+    int arrow_zone = std::max(8, static_cast<int>(std::round(height * 0.52f)));
+    int left_pad = std::max(3, static_cast<int>(std::round(width * 0.06f)));
     float cy = y + height * 0.5f + offset;
     float cx = x + width - arrow_zone * 0.54f;
-    float hw = std::clamp(height * 0.11f, 2.2f, 3.8f);
+    float hw = std::max(1.8f, height * 0.11f);
     float hh = hw * 0.65f;
 
     g.setColour(text_color);
     g.setFont(Fonts::instance()->proportional_regular().withPointHeight(font_size));
     g.drawFittedText(text, x + left_pad, y + static_cast<int>(std::round(offset)),
-                     std::max(8, width - left_pad - arrow_zone), height,
-                     Justification::centredLeft, 1, 1.0f);
+                     std::max(6, width - left_pad - arrow_zone), height,
+                     Justification::centredLeft, 1, 0.72f);
 
     Path chevron;
     chevron.startNewSubPath(cx - hw, cy - hh * 0.45f);
     chevron.lineTo(cx, cy + hh * 0.55f);
     chevron.lineTo(cx + hw, cy - hh * 0.45f);
     g.setColour(text_color.withAlpha(hovered ? 0.95f : 0.68f));
-    g.strokePath(chevron, PathStrokeType(std::clamp(height * 0.055f, 1.25f, 1.75f),
+    g.strokePath(chevron, PathStrokeType(std::max(1.0f, height * 0.055f),
                                          PathStrokeType::curved, PathStrokeType::rounded));
     return;
   }
@@ -136,7 +136,7 @@ void TextLookAndFeel::drawToggleButton(Graphics& g, ToggleButton& button, bool h
   float font_size = button.getHeight() * text_percentage;
   SynthSection* section = button.findParentComponentOfClass<SynthSection>();
   if (section) {
-    font_size = section->findValue(Skin::kButtonFontSize);
+    font_size = section->findValue(Skin::kButtonFontSize) * (is_down ? kTextShrinkage : 1.0f);
     rounding = section->findValue(Skin::kWidgetRoundedCorner);
   }
 

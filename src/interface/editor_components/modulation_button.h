@@ -97,7 +97,7 @@ class ModulationButton : public PlainShapeComponent {
     bool hasAnyModulation();
     void setFontSize(float size) { font_size_ = size; }
     bool isHorizontalTray() const { return font_size_ <= 0.1f && getWidth() > getHeight(); }
-    bool isCompactMpePill() const { return !isHorizontalTray() && getHeight() > 0 && getHeight() <= 32; }
+    bool isCompactMpePill() const;
 
     int getMaxInlineModulations() const;
     int getMaxVisibleChips() const;

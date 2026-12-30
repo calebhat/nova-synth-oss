@@ -43,6 +43,7 @@ headless/builds/linux_fx/build/
 standalone/builds/linux/build/
 third_party/firebase_cpp_sdk/libs/
 third_party/firebase_cpp_sdk/frameworks/
+third_party/clap-juce-extensions/
 *.o
 *.a
 *.so

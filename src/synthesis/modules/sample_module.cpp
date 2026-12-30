@@ -41,6 +41,9 @@ namespace vital {
 
     Output* pitch_snap = createMonoModControl("nova_pitch_snap");
     Output* pitch_speed = createMonoModControl("nova_pitch_speed");
+    Output* pitch_smooth = createMonoModControl("nova_pitch_smooth");
+    Output* pitch_humanize = createMonoModControl("nova_pitch_humanize");
+    Value* pitch_note_mask = createBaseControl("nova_pitch_note_mask");
     Output* formant_shift = createMonoModControl("nova_formant_shift");
     Output* vocal_double = createMonoModControl("nova_vocal_double");
     Value* key_root = createBaseControl("nova_key_root");
@@ -69,6 +72,9 @@ namespace vital {
     nova_pitch_->plug(sampler_->output(SampleSource::kLevelled), NovaPitchProcessor::kAudio);
     nova_pitch_->plug(pitch_snap, NovaPitchProcessor::kPitchSnap);
     nova_pitch_->plug(pitch_speed, NovaPitchProcessor::kPitchSpeed);
+    nova_pitch_->plug(pitch_smooth, NovaPitchProcessor::kPitchSmooth);
+    nova_pitch_->plug(pitch_humanize, NovaPitchProcessor::kPitchHumanize);
+    nova_pitch_->plug(pitch_note_mask, NovaPitchProcessor::kPitchNoteMask);
     nova_pitch_->plug(formant_shift, NovaPitchProcessor::kFormantShift);
     nova_pitch_->plug(vocal_double, NovaPitchProcessor::kVocalDouble);
     nova_pitch_->plug(key_root, NovaPitchProcessor::kKeyRoot);

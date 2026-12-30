@@ -29,6 +29,12 @@
 
 #include <unistd.h>
 #include <unordered_set>
+#if defined(__linux__) && !HEADLESS
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <sys/mman.h>
+#endif
 
 SynthPlugin::SynthPlugin()
     : AudioProcessor(BusesProperties()
@@ -144,6 +150,9 @@ SynthPlugin::SynthPlugin()
   rt_ptrs_.nova_key_scale = lookupControl("nova_key_scale");
   rt_ptrs_.nova_pitch_snap = lookupControl("nova_pitch_snap");
   rt_ptrs_.nova_pitch_speed = lookupControl("nova_pitch_speed");
+  rt_ptrs_.nova_pitch_smooth = lookupControl("nova_pitch_smooth");
+  rt_ptrs_.nova_pitch_humanize = lookupControl("nova_pitch_humanize");
+  rt_ptrs_.nova_pitch_note_mask = lookupControl("nova_pitch_note_mask");
   rt_ptrs_.nova_pitch_mix = lookupControl("nova_pitch_mix");
   rt_ptrs_.nova_formant_shift = lookupControl("nova_formant_shift");
   rt_ptrs_.nova_vocal_double = lookupControl("nova_vocal_double");
@@ -151,11 +160,20 @@ SynthPlugin::SynthPlugin()
   rt_ptrs_.nova_harmony_mode = lookupControl("nova_harmony_mode");
   rt_ptrs_.nova_vocoder_mix = lookupControl("nova_vocoder_mix");
   rt_ptrs_.nova_vocoder_mode = lookupControl("nova_vocoder_mode");
+  rt_ptrs_.nova_midi_vocal_mix = lookupControl("nova_midi_vocal_mix");
+  rt_ptrs_.nova_midi_vocal_formant = lookupControl("nova_midi_vocal_formant");
+  rt_ptrs_.nova_neural_timbre_mix = lookupControl("nova_neural_timbre_mix");
+  rt_ptrs_.nova_neural_timbre_formant = lookupControl("nova_neural_timbre_formant");
+  rt_ptrs_.nova_neural_timbre_preserve = lookupControl("nova_neural_timbre_preserve");
   rt_ptrs_.nova_sub_mono_hz = lookupControl("nova_sub_mono_hz");
   rt_ptrs_.nova_pocket_hpf_hz = lookupControl("nova_pocket_hpf_hz");
   rt_ptrs_.nova_pump_depth = lookupControl("nova_pump_depth");
   rt_ptrs_.nova_pump_rate = lookupControl("nova_pump_rate");
+  rt_ptrs_.nova_pump_shape = lookupControl("nova_pump_shape");
   rt_ptrs_.nova_output_trim_db = lookupControl("nova_output_trim_db");
+  rt_ptrs_.nova_stutter_clean = lookupControl("nova_stutter_clean");
+  rt_ptrs_.nova_comp_stereo_link = lookupControl("nova_comp_stereo_link");
+  rt_ptrs_.nova_comp_sc_hpf_hz = lookupControl("nova_comp_sc_hpf_hz");
   publishRealtimeInfoSnapshot();
 
   ipc_server_ = std::make_unique<NovaIpcServer>(this);
@@ -333,9 +351,20 @@ const String SynthPlugin::getProgramName(int index) {
 }
 
 void SynthPlugin::prepareToPlay(double sample_rate, int buffer_size) {
+#if defined(__linux__) && !HEADLESS
+  static std::once_flag s_mlock_once;
+  std::call_once(s_mlock_once, []() {
+    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
+      const int err = errno;
+      if (err != EPERM && err != ENOMEM)
+        std::fprintf(stderr, "[NOVA] mlockall skipped (errno=%d: %s)\n", err, std::strerror(err));
+    }
+  });
+#endif
   engine_->setSampleRate(sample_rate);
   engine_->updateAllModulationSwitches();
   midi_manager_->setSampleRate(sample_rate);
+  wake_requested_.store(true, std::memory_order_release);
   publishRealtimeInfoSnapshot();
   if (ipc_server_)
     ipc_server_->updateRegistry();
@@ -346,6 +375,7 @@ void SynthPlugin::releaseResources() {
 
 bool SynthPlugin::loadPatchJson(const json& state) {
   bool ok = SynthBase::loadPatchJson(state);
+  wake_requested_.store(true, std::memory_order_release);
   publishRealtimeInfoSnapshot();
   return ok;
 }
@@ -461,6 +491,10 @@ void SynthPlugin::publishRealtimeInfoSnapshot() noexcept {
                                  std::memory_order_relaxed);
   realtime_info_.nova_pitch_snap.store(readVal(rt_ptrs_.nova_pitch_snap, 0.0f), std::memory_order_relaxed);
   realtime_info_.nova_pitch_speed.store(readVal(rt_ptrs_.nova_pitch_speed, 0.5f), std::memory_order_relaxed);
+  realtime_info_.nova_pitch_smooth.store(readVal(rt_ptrs_.nova_pitch_smooth, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_pitch_humanize.store(readVal(rt_ptrs_.nova_pitch_humanize, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_pitch_note_mask.store(static_cast<int>(std::lround(readVal(rt_ptrs_.nova_pitch_note_mask, 0.0f))) & 0x0FFF,
+                                            std::memory_order_relaxed);
   realtime_info_.nova_pitch_mix.store(readVal(rt_ptrs_.nova_pitch_mix, 1.0f), std::memory_order_relaxed);
   realtime_info_.nova_formant_shift.store(readVal(rt_ptrs_.nova_formant_shift, 0.0f), std::memory_order_relaxed);
   realtime_info_.nova_vocal_double.store(readVal(rt_ptrs_.nova_vocal_double, 0.0f), std::memory_order_relaxed);
@@ -471,6 +505,11 @@ void SynthPlugin::publishRealtimeInfoSnapshot() noexcept {
   const int voc_mode = std::clamp(static_cast<int>(std::lround(readVal(rt_ptrs_.nova_vocoder_mode, 0.0f))), 0, 3);
   realtime_info_.nova_vocoder_mix.store(voc_mix, std::memory_order_relaxed);
   realtime_info_.nova_vocoder_mode.store(voc_mode, std::memory_order_relaxed);
+  realtime_info_.nova_midi_vocal_mix.store(readVal(rt_ptrs_.nova_midi_vocal_mix, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_midi_vocal_formant.store(readVal(rt_ptrs_.nova_midi_vocal_formant, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_neural_timbre_mix.store(readVal(rt_ptrs_.nova_neural_timbre_mix, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_neural_timbre_formant.store(readVal(rt_ptrs_.nova_neural_timbre_formant, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_neural_timbre_preserve.store(readVal(rt_ptrs_.nova_neural_timbre_preserve, 1.0f), std::memory_order_relaxed);
   {
     const uint64_t h_lo = held_notes_lo_.load(std::memory_order_relaxed);
     const uint64_t h_hi = held_notes_hi_.load(std::memory_order_relaxed);
@@ -484,7 +523,13 @@ void SynthPlugin::publishRealtimeInfoSnapshot() noexcept {
   realtime_info_.nova_pocket_hpf_hz.store(readVal(rt_ptrs_.nova_pocket_hpf_hz, 0.0f), std::memory_order_relaxed);
   realtime_info_.nova_pump_depth.store(readVal(rt_ptrs_.nova_pump_depth, 0.0f), std::memory_order_relaxed);
   realtime_info_.nova_pump_rate.store(readVal(rt_ptrs_.nova_pump_rate, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_pump_shape.store(readVal(rt_ptrs_.nova_pump_shape, 0.0f), std::memory_order_relaxed);
   realtime_info_.nova_output_trim_db.store(readVal(rt_ptrs_.nova_output_trim_db, 0.0f), std::memory_order_relaxed);
+  realtime_info_.nova_stutter_clean.store(
+      static_cast<int>(std::lround(readVal(rt_ptrs_.nova_stutter_clean, 0.0f))), std::memory_order_relaxed);
+  realtime_info_.nova_comp_stereo_link.store(
+      static_cast<int>(std::lround(readVal(rt_ptrs_.nova_comp_stereo_link, 0.0f))), std::memory_order_relaxed);
+  realtime_info_.nova_comp_sc_hpf_hz.store(readVal(rt_ptrs_.nova_comp_sc_hpf_hz, 0.0f), std::memory_order_relaxed);
 }
 
 bool SynthPlugin::enqueueIpcMidi(uint8_t type, uint8_t note, uint8_t velocity, uint8_t channel) noexcept {
@@ -536,6 +581,9 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
   AudioSampleBuffer sc_kick_buf = sc_kick_bus_enabled ? getBusBuffer(buffer, true, 1) : AudioSampleBuffer();
   AudioSampleBuffer sc_vox_buf = sc_vox_bus_enabled ? getBusBuffer(buffer, true, 2) : AudioSampleBuffer();
 
+  constexpr float kSilenceThreshold = 1.584893e-5f; // -96 dBFS
+  constexpr double kIdleQuietSeconds = 0.25;          // 250 ms quiet decay before true idle sleep
+
   auto scanPeak = [&](const AudioSampleBuffer& buf) -> float {
     float pk = 0.0f;
     int chs = buf.getNumChannels();
@@ -548,21 +596,6 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
     }
     return pk;
   };
-
-  if (sc_kick_bus_enabled && sc_kick_buf.getNumChannels() > 0 && total_samples > 0) {
-    if (scanPeak(sc_kick_buf) > 1e-6f)
-      sc_kick_bus_hold_samples_ = static_cast<int>(2.0 * sr);
-  }
-  else {
-    sc_kick_bus_hold_samples_ = 0;
-  }
-  if (sc_vox_bus_enabled && sc_vox_buf.getNumChannels() > 0 && total_samples > 0) {
-    if (scanPeak(sc_vox_buf) > 1e-6f)
-      sc_vox_bus_hold_samples_ = static_cast<int>(2.0 * sr);
-  }
-  else {
-    sc_vox_bus_hold_samples_ = 0;
-  }
 
   AudioPlayHead* play_head = getPlayHead();
   double host_ppq_base = 0.0;
@@ -618,8 +651,13 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
     getFxTelemetry().vocoder_midi_held.store(0u, std::memory_order_relaxed);
   }
 
+  // Scan Main Bus 0 incoming audio early so stopped silent idle blocks skip aux/mod/telemetry work.
+  float max_abs_in = (num_in_channels > 0 && total_samples > 0) ? scanPeak(main_in) : 0.0f;
+  if (max_abs_in > kSilenceThreshold)
+    audio_hold_samples_ = static_cast<int>(kIdleQuietSeconds * sr);
+
 #if NOVA_FX_PLUGIN
-  {
+  if (!was_idle_ || host_playing || host_stopped_edge || max_abs_in > kSilenceThreshold) {
     nova_riff::NovaRiffShm* rshm = riff_shm_;
     if (rshm) {
       const float* dry_ch0 = (num_in_channels > 0 && total_samples > 0) ? main_in.getReadPointer(0) : nullptr;
@@ -729,58 +767,51 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
     }
   }
 
-  processModulationChanges();
-  if (total_samples)
-    processKeyboardEvents(midi_messages, total_samples);
+  if (wake_requested_.exchange(false, std::memory_order_acq_rel))
+    param_wake_samples_ = static_cast<int>(kIdleQuietSeconds * sr);
 
-  // Zero-Button Signal Auto-Detection: scan ONLY Main Bus 0 incoming audio & MIDI/voices!
-  float max_abs_in = (num_in_channels > 0 && total_samples > 0) ? scanPeak(main_in) : 0.0f;
-#if NOVA_FX_PLUGIN
-  constexpr float kMainInThreshold = 1e-6f;
-#else
-  constexpr float kMainInThreshold = 1e-5f;
-#endif
-  if (max_abs_in > kMainInThreshold)
-    audio_hold_samples_ = static_cast<int>(0.50 * sr); // 500 ms vocal/guitar phrase hold
-
+  const bool midi_non_empty = !midi_messages.isEmpty();
   bool has_midi_activity = false;
   uint64_t held_lo = held_notes_lo_.load(std::memory_order_relaxed);
   uint64_t held_hi = held_notes_hi_.load(std::memory_order_relaxed);
-  for (const MidiMessageMetadata meta : midi_messages) {
-    const MidiMessage& msg = meta.getMessage();
-    if (msg.isNoteOn()) {
-      int n = msg.getNoteNumber();
-      if (n >= 0 && n < 64) held_lo |= (1ULL << n);
-      else if (n >= 64 && n < 128) held_hi |= (1ULL << (n - 64));
-      has_midi_activity = true;
+  if (midi_non_empty) {
+    for (const MidiMessageMetadata meta : midi_messages) {
+      const MidiMessage& msg = meta.getMessage();
+      if (msg.isNoteOn()) {
+        int n = msg.getNoteNumber();
+        if (n >= 0 && n < 64) held_lo |= (1ULL << n);
+        else if (n >= 64 && n < 128) held_hi |= (1ULL << (n - 64));
+        has_midi_activity = true;
+      }
+      else if (msg.isNoteOff()) {
+        int n = msg.getNoteNumber();
+        if (n >= 0 && n < 64) held_lo &= ~(1ULL << n);
+        else if (n >= 64 && n < 128) held_hi &= ~(1ULL << (n - 64));
+      }
+      else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
+        held_lo = 0ULL;
+        held_hi = 0ULL;
+      }
+      else if (msg.isSustainPedalOn()) {
+        has_midi_activity = true;
+      }
     }
-    else if (msg.isNoteOff()) {
-      int n = msg.getNoteNumber();
-      if (n >= 0 && n < 64) held_lo &= ~(1ULL << n);
-      else if (n >= 64 && n < 128) held_hi &= ~(1ULL << (n - 64));
-    }
-    else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
-      held_lo = 0ULL;
-      held_hi = 0ULL;
-    }
-    else if (msg.isSustainPedalOn()) {
-      has_midi_activity = true;
-    }
+    held_notes_lo_.store(held_lo, std::memory_order_relaxed);
+    held_notes_hi_.store(held_hi, std::memory_order_relaxed);
+    getFxTelemetry().vocoder_midi_held.store(
+        static_cast<uint32_t>(__builtin_popcountll(held_lo) + __builtin_popcountll(held_hi)),
+        std::memory_order_relaxed);
   }
-  held_notes_lo_.store(held_lo, std::memory_order_relaxed);
-  held_notes_hi_.store(held_hi, std::memory_order_relaxed);
-  getFxTelemetry().vocoder_midi_held.store(
-      static_cast<uint32_t>(__builtin_popcountll(held_lo) + __builtin_popcountll(held_hi)),
-      std::memory_order_relaxed);
 #if !NOVA_FX_PLUGIN
   if (has_midi_activity || engine_->getNumPressedNotes() > 0 || engine_->getNumActiveVoices() > 0)
-    synth_hold_samples_ = static_cast<int>(0.25 * sr); // 250 ms synth hold
+    synth_hold_samples_ = static_cast<int>(kIdleQuietSeconds * sr);
 #else
   synth_hold_samples_ = 0;
 #endif
 
   bool audio_active = (audio_hold_samples_ > 0);
   bool synth_active = (synth_hold_samples_ > 0);
+  bool param_active = (param_wake_samples_ > 0);
   int mode = (synth_active ? 1 : 0) | (audio_active ? 2 : 0);
   setDetectedMode(mode);
 
@@ -788,19 +819,45 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
     audio_hold_samples_ = std::max(0, audio_hold_samples_ - total_samples);
   if (synth_hold_samples_ > 0)
     synth_hold_samples_ = std::max(0, synth_hold_samples_ - total_samples);
+  if (param_wake_samples_ > 0)
+    param_wake_samples_ = std::max(0, param_wake_samples_ - total_samples);
 
-  // Opt 1 — Smart Idle Sleep: zero CPU when Main Bus 0 silent & tails drained (clear ONLY main_out!)
-  if (mode == 0 && tail_hold_samples_ <= 0) {
+  // True Audio-Thread Idle Sleep: skip modulation, aux scans, DSP, and telemetry snapshots
+  // whenever input/output stayed <= -96 dBFS for >250 ms, no active voices, and no wake events.
+  if (mode == 0 && !param_active && tail_hold_samples_ <= 0) {
     main_out.clear();
     if (!was_idle_) {
       was_idle_ = true;
       engine_->clearPeakMeter();
+      publishRealtimeInfoSnapshot();
     }
-    if (!midi_messages.isEmpty())
+    if (midi_non_empty) {
+      processModulationChanges();
+      if (total_samples)
+        processKeyboardEvents(midi_messages, total_samples);
       processMidi(midi_messages, 0, total_samples);
+    }
     last_seconds_time_ += total_samples * sample_time;
-    publishRealtimeInfoSnapshot();
     return;
+  }
+
+  processModulationChanges();
+  if (total_samples && (midi_non_empty || !was_idle_))
+    processKeyboardEvents(midi_messages, total_samples);
+
+  if (sc_kick_bus_enabled && sc_kick_buf.getNumChannels() > 0 && total_samples > 0) {
+    if (scanPeak(sc_kick_buf) > kSilenceThreshold)
+      sc_kick_bus_hold_samples_ = static_cast<int>(kIdleQuietSeconds * sr);
+  }
+  else {
+    sc_kick_bus_hold_samples_ = 0;
+  }
+  if (sc_vox_bus_enabled && sc_vox_buf.getNumChannels() > 0 && total_samples > 0) {
+    if (scanPeak(sc_vox_buf) > kSilenceThreshold)
+      sc_vox_bus_hold_samples_ = static_cast<int>(kIdleQuietSeconds * sr);
+  }
+  else {
+    sc_vox_bus_hold_samples_ = 0;
   }
 
   if (was_idle_) {
@@ -842,7 +899,7 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
 
   vital::poly_float input_block[vital::kMaxBufferSize];
   float sc_mono_scratch[vital::kMaxBufferSize];
-  bool need_audio_in = (mode == 2 || mode == 3) || (mode == 0 && tail_hold_samples_ > 0 && tail_from_audio_);
+  bool need_audio_in = (mode == 2 || mode == 3) || (mode == 0 && (tail_hold_samples_ > 0 || param_active) && tail_from_audio_);
   for (int sample_offset = 0; sample_offset < total_samples;) {
     int num_samples = std::min<int>(total_samples - sample_offset, vital::kMaxBufferSize);
 
@@ -895,15 +952,16 @@ void SynthPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messa
     sample_offset += num_samples;
   }
 
-  // Update FX tail hold (up to 1.5s when reverb/delay/chorus/flanger/phaser is active)
+  // Let real reverb/delay tails decay cleanly down below -96 dBFS, then sleep after >250 ms quiet!
   if (engine_->hasTailEffectsActive()) {
+    const int quiet_hold = static_cast<int>(kIdleQuietSeconds * sr);
     float max_abs_out = (num_channels > 0 && total_samples > 0) ? scanPeak(main_out) : 0.0f;
-    if (max_abs_out > 1e-6f)
-      tail_hold_samples_ = std::min(static_cast<int>(1.5 * sr), tail_hold_samples_ + total_samples);
+    if (max_abs_out > kSilenceThreshold)
+      tail_hold_samples_ = quiet_hold;
+    else if (mode != 0)
+      tail_hold_samples_ = std::max(tail_hold_samples_, quiet_hold);
     else
       tail_hold_samples_ = std::max(0, tail_hold_samples_ - total_samples);
-    if (mode != 0)
-      tail_hold_samples_ = static_cast<int>(1.5 * sr);
   }
   else {
     tail_hold_samples_ = 0;
@@ -922,6 +980,7 @@ AudioProcessorEditor* SynthPlugin::createEditor() {
 
 void SynthPlugin::parameterChanged(std::string name, vital::mono_float value) {
   valueChangedExternal(name, value);
+  wake_requested_.store(true, std::memory_order_release);
   publishRealtimeInfoSnapshot();
 }
 
@@ -981,6 +1040,7 @@ void SynthPlugin::setStateInformation(const void* data, int size_in_bytes) {
   if (has_restored_chart)
     setRiffChartJson(restored_chart);
 
+  wake_requested_.store(true, std::memory_order_release);
   publishRealtimeInfoSnapshot();
 
   SynthGuiInterface* editor = getGuiInterface();

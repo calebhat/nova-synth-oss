@@ -100,6 +100,8 @@ namespace modulation_label_detail {
     if (suffix == "band_resonance")        return "MRS";
     if (suffix == "high_resonance")        return "HRS";
     if (suffix == "pump_depth")            return "PMP";
+    if (suffix == "pump_shape")            return "SHP";
+    if (suffix == "comp_sc_hpf_hz" || suffix == "sc_hpf_hz") return "SCH";
     if (suffix == "pocket_hpf_hz")         return "HPF";
     if (suffix == "sub_mono_hz")           return "SUB";
     if (suffix == "vocal_pocket_db")       return "VPK";
@@ -107,6 +109,8 @@ namespace modulation_label_detail {
     if (suffix == "sc_low_db")             return "SCL";
     if (suffix == "pitch_snap")            return "SNP";
     if (suffix == "pitch_speed")           return "SPD";
+    if (suffix == "pitch_smooth")          return "VIB";
+    if (suffix == "pitch_humanize")        return "HUM";
     if (suffix == "pitch_mix")             return "MIX";
     if (suffix == "formant_shift")         return "FRM";
     if (suffix == "vocal_double")          return "DBL";
@@ -207,6 +211,8 @@ namespace modulation_label_detail {
     { "nova_tape_",         "TAP",  "TP", kNovaConsoleOrFxPage },
     { "nova_air_",          "AIR",  "AR", kNovaConsoleOrFxPage },
     { "nova_soft_clip",     "CLP",  "CL", kNovaConsoleOrFxPage },
+    // NOVA Compressor Extensions
+    { "nova_comp_",         "CMP",  "CM", ModTargetPage::kFxChain },
     // NOVA Persistent Output Bus
     { "nova_",              "BUS",  "BS", ModTargetPage::kPersistentDock },
   };

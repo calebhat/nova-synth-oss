@@ -28,6 +28,7 @@ namespace vital {
   struct NovaFxTelemetry;
   class NovaOutputBus;
   class NovaPitchProcessor;
+  class NovaNeuralTimbreProcessor;
   class NovaSpectralMorphProcessor;
   class NovaStudioFxProcessor;
   class ReorderableEffectChain;
@@ -108,6 +109,7 @@ namespace vital {
       force_inline int getOversamplingAmount() const { return last_oversampling_amount_; }
       force_inline NovaOutputBus* getNovaOutputBus() { return nova_output_bus_; }
       force_inline NovaPitchProcessor* getNovaPitchProcessor() { return nova_pitch_; }
+      force_inline NovaNeuralTimbreProcessor* getNovaNeuralTimbre() { return nova_neural_timbre_; }
       force_inline NovaSpectralMorphProcessor* getNovaSpectralMorph() { return nova_spectral_morph_; }
 
       void checkOversampling();
@@ -115,10 +117,11 @@ namespace vital {
     private:
       void syncTelemetryRouting() noexcept;
       void updateBlockTelemetry(const poly_float* audio_in, const poly_float* audio_out, int num_samples,
-                                bool pitch_ran, bool fx_ran, bool bus_ran) noexcept;
+                                bool pitch_ran, bool fx_ran, bool studio_ran, bool bus_ran) noexcept;
 
       EffectsModulationHandler* modulation_handler_;
       NovaPitchProcessor* nova_pitch_;
+      NovaNeuralTimbreProcessor* nova_neural_timbre_;
       Upsampler* upsampler_;
       ReorderableEffectChain* effect_chain_;
       NovaSpectralMorphProcessor* nova_spectral_morph_;
@@ -128,14 +131,18 @@ namespace vital {
       Value* stereo_routing_control_;
       Value* stereo_mode_control_;
       Value* pitch_snap_control_;
+      Value* pitch_smooth_control_;
+      Value* formant_shift_control_;
       Value* vocal_double_control_;
+      Value* harmony_mix_control_;
+      Value* vocoder_mix_control_;
       Value* stutter_mode_control_;
       Value* soft_clip_control_;
       NovaFxTelemetry* fx_telemetry_;
       bool status_updates_enabled_;
       int active_fx_oversample_;
       bool had_nova_ctrl_active_ = false;
-      static constexpr int kNumNovaAudioTriggers = 15;
+      static constexpr int kNumNovaAudioTriggers = 24;
       Value* nova_audio_triggers_[kNumNovaAudioTriggers] = {};
 
       int last_oversampling_amount_;

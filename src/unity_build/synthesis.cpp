@@ -54,6 +54,9 @@
 #include "nova_spectral_morph.cpp"
 #include "nova_studio_fx.cpp"
 #include "nova_pitch_processor.cpp"
+#if NOVA_FX_PLUGIN
+#include "nova_neural_timbre.cpp"
+#endif
 #include "value_switch.cpp"
 #include "legato_filter.cpp"
 #include "portamento_slope.cpp"

@@ -120,7 +120,7 @@ class ValueBridge : public AudioProcessorParameter {
       }
       else if (sname == "nova_pitch_speed") {
         double v = std::clamp(static_cast<double>(adjusted), 0.0, 1.0);
-        int ms = static_cast<int>(std::lround(2.0 * std::pow(60.0, 1.0 - v)));
+        int ms = (v >= 0.995) ? 0 : static_cast<int>(std::lround(1.0 * std::pow(120.0, 1.0 - v)));
         result = String(ms) + " ms";
       }
       else if (sname == "nova_pump_rate") {

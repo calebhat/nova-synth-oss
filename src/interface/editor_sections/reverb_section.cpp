@@ -107,16 +107,15 @@ ReverbSection::~ReverbSection() { }
 void ReverbSection::paintBackground(Graphics& g) {
   SynthSection::paintBackground(g);
 
-  g.setColour(findColour(Skin::kBodyText, true));
-  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(size_ratio_ * 10.0f));
-  
+  setLabelFont(g);
+
   drawLabelForComponent(g, TRANS("TIME"), decay_time_.get());
-  drawLabelForComponent(g, TRANS("PRE LOW CUT"), low_pre_cutoff_.get());
-  drawLabelForComponent(g, TRANS("PRE HIGH CUT"), high_pre_cutoff_.get());
+  drawLabelForComponent(g, TRANS("PRE HPF"), low_pre_cutoff_.get());
+  drawLabelForComponent(g, TRANS("PRE LPF"), high_pre_cutoff_.get());
   drawLabelForComponent(g, TRANS("CUTOFF"), low_cutoff_.get());
   drawLabelForComponent(g, TRANS("GAIN"), low_gain_.get());
-  drawLabelForComponent(g, TRANS("CHORUS AMT"), chorus_amount_.get());
-  drawLabelForComponent(g, TRANS("CHORUS FRQ"), chorus_frequency_.get());
+  drawLabelForComponent(g, TRANS("MOD AMT"), chorus_amount_.get());
+  drawLabelForComponent(g, TRANS("MOD RATE"), chorus_frequency_.get());
   drawLabelForComponent(g, TRANS("DELAY"), delay_.get());
   drawLabelForComponent(g, TRANS("SIZE"), size_.get());
   drawLabelForComponent(g, TRANS("MIX"), dry_wet_.get());

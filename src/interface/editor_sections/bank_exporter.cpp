@@ -20,6 +20,7 @@
 #include "fonts.h"
 #include "load_save.h"
 #include "nova_transport_toggle.h"
+#include "nova_type.h"
 #include "paths.h"
 #include "open_gl_component.h"
 #include "open_gl_image.h"
@@ -346,8 +347,8 @@ void ContentList::loadBrowserCache(int start_index, int end_index) {
     Graphics g(row_image);
 
     File content = contents_[i];
-    String name = content.getFileNameWithoutExtension();
-    String date = content.getCreationTime().toString(true, false, false);
+    String name = NovaType::ascii(content.getFileNameWithoutExtension());
+    String date = NovaType::ascii(content.getCreationTime().toString(true, false, false));
 
     if (selected_files_.count(content.getFullPathName().toStdString()))
       g.setColour(add_selected);
@@ -358,8 +359,8 @@ void ContentList::loadBrowserCache(int start_index, int end_index) {
 
     g.setColour(text_color);
     g.setFont(font);
-    g.drawText(name, name_x, 0, name_width - 2 * text_padding, row_height, Justification::centredLeft, true);
-    g.drawText(date, date_x, 0, date_width - 2 * text_padding, row_height, Justification::centredRight, true);
+    g.drawText(NovaType::ascii(name), name_x, 0, name_width - 2 * text_padding, row_height, Justification::centredLeft, true);
+    g.drawText(NovaType::ascii(date), date_x, 0, date_width - 2 * text_padding, row_height, Justification::centredRight, true);
 
     rows_[i % kNumCachedRows].setOwnImage(row_image);
     selected_[i % kNumCachedRows] = highlighted_files_.count(content.getFullPathName().toStdString());

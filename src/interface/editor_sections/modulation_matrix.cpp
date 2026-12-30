@@ -382,20 +382,170 @@ class ModulationMeterReadouts : public OpenGlColorMultiQuad {
     Colour modulation_colors_[vital::kMaxModulationConnections];
 };
 
+namespace mod_matrix_detail {
+  constexpr float kScrollBarWidth = 13.0f;
+
+  struct ColumnLayout {
+    int y_padding;
+    int component_height;
+    int x_padding;
+    int num_right;
+    int source_x;
+    int source_w;
+    int bipolar_col_x;
+    int bipolar_x;
+    int stereo_col_x;
+    int stereo_x;
+    int stereo_w;
+    int morph_col_x;
+    int morph_x;
+    int amount_col_x;
+    int amount_x;
+    int amount_w;
+    int dest_col_x;
+    int dest_x;
+    int dest_w;
+    int jump_x;
+    int jump_w;
+    int right_edge;
+  };
+
+  inline ColumnLayout computeColumns(int width, int row_height, float size_ratio) {
+    ColumnLayout c{};
+    float r = std::max(0.25f, size_ratio);
+    int scroll_w = std::max(8, static_cast<int>(std::round(kScrollBarWidth * r)));
+    int scroll_gap = std::max(2, static_cast<int>(std::round(2.0f * r)));
+    c.right_edge = std::max(60, width - scroll_w - scroll_gap);
+
+    c.y_padding = std::max(1, static_cast<int>(std::round(3.0f * r)));
+    c.component_height = std::max(12, row_height - 2 * c.y_padding);
+    c.x_padding = std::max(3, static_cast<int>(std::round(width * 0.014f)));
+
+    c.num_right = c.component_height + 2 * c.y_padding;
+
+    int gap_half = std::max(2, c.x_padding / 2);
+    c.source_x = c.num_right + std::max(2, static_cast<int>(std::round(2.0f * r)));
+    c.source_w = std::max(static_cast<int>(std::round(64.0f * r)),
+                          static_cast<int>(std::round(width * 0.165f)));
+
+    c.bipolar_col_x = c.source_x + c.source_w + gap_half;
+    int bipolar_col_w = std::max(c.component_height + 4,
+                                 static_cast<int>(std::round(std::max(static_cast<float>(c.component_height + gap_half), width * 0.056f))));
+    c.bipolar_x = c.bipolar_col_x + (bipolar_col_w - c.component_height) / 2;
+
+    c.stereo_col_x = c.bipolar_col_x + bipolar_col_w;
+    int stereo_col_w = std::max(c.component_height + 6,
+                                static_cast<int>(std::round(std::max(static_cast<float>(c.component_height + gap_half), width * 0.058f))));
+    c.stereo_w = std::min(stereo_col_w - 2, c.component_height + gap_half * 2);
+    c.stereo_x = c.stereo_col_x + (stereo_col_w - c.stereo_w) / 2;
+
+    c.morph_col_x = c.stereo_col_x + stereo_col_w;
+    int morph_col_w = std::max(c.component_height + 4,
+                               static_cast<int>(std::round(std::max(static_cast<float>(c.component_height + gap_half), width * 0.054f))));
+    c.morph_x = c.morph_col_x + (morph_col_w - c.component_height) / 2;
+
+    c.amount_col_x = c.morph_col_x + morph_col_w;
+
+    c.jump_w = std::max(14, static_cast<int>(std::round(24.0f * r)));
+    int jump_gap = std::max(2, static_cast<int>(std::round(4.0f * r)));
+    int dest_total_w = std::max(static_cast<int>(std::round(96.0f * r)),
+                                static_cast<int>(std::round(width * 0.345f)));
+    int avail_after_morph = std::max(80, c.right_edge - c.amount_col_x);
+    dest_total_w = std::min(dest_total_w, std::max(64, avail_after_morph - static_cast<int>(std::round(72.0f * r))));
+
+    c.dest_col_x = c.right_edge - dest_total_w;
+    c.dest_x = c.dest_col_x + gap_half;
+    c.jump_x = c.right_edge - c.jump_w;
+    c.dest_w = std::max(44, c.jump_x - jump_gap - c.dest_x);
+
+    c.amount_x = c.amount_col_x + gap_half;
+    c.amount_w = std::max(40, c.dest_col_x - gap_half - c.amount_x);
+    return c;
+  }
+
+  inline String abbreviateModDest(const String& disp) {
+    String s = disp;
+    s = s.replace("Compressor ", "Comp ");
+    s = s.replace("Distortion ", "Dist ");
+    s = s.replace("Equalizer ", "EQ ");
+    s = s.replace("Filter Fx ", "FX Flt ");
+    s = s.replace("Filter ", "Flt ");
+    s = s.replace("Flanger ", "Flng ");
+    s = s.replace("Phaser ", "Phsr ");
+    s = s.replace("Chorus ", "Chor ");
+    s = s.replace("Reverb ", "Rev ");
+    s = s.replace("Delay ", "Dly ");
+    s = s.replace("Osc 1 ", "O1 ");
+    s = s.replace("Osc 2 ", "O2 ");
+    s = s.replace("Osc 3 ", "O3 ");
+    s = s.replace("Env ", "E");
+    s = s.replace("Lfo ", "L");
+    s = s.replace("Random ", "R");
+    s = s.replace("Nova ", "");
+    s = s.replace("Unison ", "Uni ");
+    s = s.replace("Wave Frame", "WT");
+    s = s.replace("Dry Wet", "Mix");
+    s = s.replace("Feedback", "Fdbk");
+    s = s.replace("Frequency", "Freq");
+    s = s.replace("Resonance", "Res");
+    s = s.replace("Decay Time", "Decay");
+    s = s.replace("Threshold", "Thr");
+    s = s.replace("Band ", "Bnd ");
+    s = s.replace("Low ", "Lo ");
+    s = s.replace("High ", "Hi ");
+    s = s.replace("Gain", "Gn");
+    s = s.replace("Attack", "Atk");
+    s = s.replace("Decay", "Dec");
+    s = s.replace("Sustain", "Sus");
+    s = s.replace("Release", "Rel");
+    s = s.replace("Stereo", "St");
+    s = s.replace("Detune", "Det");
+    s = s.replace("Spread", "Spr");
+    s = s.replace("Cutoff", "Cut");
+    s = s.replace("Amount", "Amt");
+    s = s.replace("Depth", "Dep");
+    s = s.replace("Drive", "Drv");
+    return s;
+  }
+} // namespace mod_matrix_detail
+
 String ModulationSelector::getTextFromValue(double value) {
   int index = static_cast<int>(std::round(value));
   String raw = selections_->at(index);
+  Font probe = Fonts::instance()->proportional_regular().withPointHeight(std::max(1.0f, getHeight() * 0.5f));
+  float max_w = static_cast<float>(getWidth()) - 8.0f;
+
   if (!dual_menu_ && index > 0) {
-    std::string code = ModulationPalette::getShortCode(raw.toStdString());
+    String code = NovaType::ascii(String(ModulationPalette::getShortCode(raw.toStdString())));
     String disp = NovaType::ascii(ModulationMatrix::getMenuSourceDisplayName(raw));
-    return String("[") + String(code) + String("] ") + disp;
+    String full = String("[") + code + String("] ") + disp;
+    if (max_w <= 8.0f || probe.getStringWidthFloat(full) <= max_w)
+      return full;
+    if (probe.getStringWidthFloat(disp) <= max_w)
+      return disp;
+    return code;
   }
   if (dual_menu_ && index > 0) {
     FormattedChipLabel lbl = ModulationLabelFormatter::formatChipLabel(raw.toStdString());
     String disp = NovaType::ascii(ModulationMatrix::getMenuSourceDisplayName(raw));
-    if (!lbl.page_tag.empty())
-      return String("[") + String(lbl.page_tag) + String("] ") + disp;
-    return disp;
+    String tag = lbl.page_tag.empty() ? String() : (String("[") + NovaType::ascii(String(lbl.page_tag)) + String("] "));
+    String full = tag + disp;
+    if (max_w <= 8.0f || probe.getStringWidthFloat(full) <= max_w)
+      return full;
+
+    String abbr = tag + NovaType::ascii(mod_matrix_detail::abbreviateModDest(disp));
+    if (probe.getStringWidthFloat(abbr) <= max_w)
+      return abbr;
+
+    String wide = tag + NovaType::ascii(String(lbl.wide_tag));
+    if (probe.getStringWidthFloat(wide) <= max_w)
+      return wide;
+
+    String plain_wide = NovaType::ascii(String(lbl.wide_tag));
+    if (probe.getStringWidthFloat(plain_wide) <= max_w)
+      return plain_wide;
+
+    return NovaType::ascii(String(lbl.narrow_tag));
   }
   return NovaType::ascii(ModulationMatrix::getMenuSourceDisplayName(raw));
 }
@@ -507,44 +657,26 @@ void ModulationMatrixRow::resized() {
   highlight_.setBounds(getLocalBounds());
   highlight_.setColor(findColour(Skin::kLightenScreen, true));
 
-  int width = getWidth();
-  int x_padding = width * kPaddingWidthPercent;
-  int y_padding = size_ratio_ * 3;
-  int source_width = width * kSourceWidthPercent;
-  int destination_width = width * kDestinationWidthPercent;
-  int component_height = getHeight() - 2 * y_padding;
+  mod_matrix_detail::ColumnLayout c = mod_matrix_detail::computeColumns(getWidth(), getHeight(), size_ratio_);
   int slider_height = getSliderWidth();
-  int text_component_height = component_height * 0.7f;
-  int text_y = (getHeight() - text_component_height) / 2.0f;
+  int text_component_height = std::max(10, static_cast<int>(std::round(c.component_height * 0.7f)));
+  int text_y = (getHeight() - text_component_height) / 2;
 
-  bypass_->setBounds(y_padding, text_y, getHeight() - 2 * y_padding, text_component_height);
-  source_->setBounds(bypass_->getRight() + y_padding, y_padding, source_width, component_height);
+  bypass_->setBounds(c.y_padding, text_y, c.component_height, text_component_height);
+  source_->setBounds(c.source_x, c.y_padding, c.source_w, c.component_height);
   source_->redoImage();
 
-  int bipolar_x = source_->getRight() + x_padding / 2.0f;
-  bipolar_->setBounds(bipolar_x, y_padding, component_height, component_height);
+  bipolar_->setBounds(c.bipolar_x, c.y_padding, c.component_height, c.component_height);
+  stereo_->setBounds(c.stereo_x, text_y, c.stereo_w, text_component_height);
+  power_slider_->setBounds(c.morph_x, c.y_padding, c.component_height, c.component_height);
 
-  int stereo_x = bipolar_->getRight() + x_padding;
-  int expand = x_padding / 2;
-  stereo_->setBounds(stereo_x - expand, text_y, component_height + 2 * expand, text_component_height);
-
-  int power_x = stereo_x + component_height + x_padding;
-  power_slider_->setBounds(power_x, y_padding, component_height, component_height);
-
-  int jump_w = std::max(20, static_cast<int>(std::round(24.0f * size_ratio_)));
-  int jump_gap = std::max(3, static_cast<int>(std::round(4.0f * size_ratio_)));
-  int destination_x = width - x_padding - destination_width;
-  int dest_w = std::max(44, destination_width + x_padding / 2 - jump_w - jump_gap);
-  destination_->setBounds(destination_x, y_padding, dest_w, component_height);
+  destination_->setBounds(c.dest_x, c.y_padding, c.dest_w, c.component_height);
   destination_->redoImage();
 
   if (jump_to_target_)
-    jump_to_target_->setBounds(destination_->getRight() + jump_gap, y_padding + 1, jump_w, std::max(14, component_height - 2));
+    jump_to_target_->setBounds(c.jump_x, c.y_padding + 1, c.jump_w, std::max(12, c.component_height - 2));
 
-  int widget_margin = findValue(Skin::kWidgetMargin);
-  int amount_x = power_slider_->getRight() + x_padding - widget_margin;
-  int amount_width = destination_x - amount_x - x_padding / 2.0f + 2 * widget_margin;
-  amount_slider_->setBounds(amount_x, (getHeight() - slider_height + 1) / 2, amount_width, slider_height);
+  amount_slider_->setBounds(c.amount_x, (getHeight() - slider_height + 1) / 2, c.amount_w, slider_height);
 }
 
 void ModulationMatrixRow::paintBackground(Graphics& g) {
@@ -889,45 +1021,41 @@ void ModulationMatrix::paintBackground(Graphics& g) {
 
   int title_width = getTitleWidth();
   int row_height = getRowHeight();
-
-  int width = getWidth();
-  int x_padding = width * kPaddingWidthPercent;
-  int y_padding = size_ratio_ * 3;
-  int source_width = width * kSourceWidthPercent;
-  int destination_width = width * kDestinationWidthPercent;
-  int component_height = row_height - 2 * y_padding;
-  int bipolar_x = source_width + row_height;
-  int stereo_x = bipolar_x + component_height + x_padding;
-  int morph_x = stereo_x + component_height + x_padding;
-  int amount_x = morph_x + component_height + x_padding;
-  int destination_x = getWidth() - destination_width - x_padding;
+  mod_matrix_detail::ColumnLayout c = mod_matrix_detail::computeColumns(getWidth(), row_height, size_ratio_);
 
   g.setColour(findColour(Skin::kLightenScreen, true));
-  g.fillRect(row_height, 0, 1, title_width);
-  g.fillRect(morph_x, 0, 1, title_width);
-  g.fillRect(bipolar_x, 0, 1, title_width);
-  g.fillRect(stereo_x, 0, 1, title_width);
-  g.fillRect(amount_x, 0, 1, title_width);
-  g.fillRect(destination_x, 0, 1, title_width);
+  g.fillRect(c.num_right, 0, 1, title_width);
+  g.fillRect(c.bipolar_col_x, 0, 1, title_width);
+  g.fillRect(c.stereo_col_x, 0, 1, title_width);
+  g.fillRect(c.morph_col_x, 0, 1, title_width);
+  g.fillRect(c.amount_col_x, 0, 1, title_width);
+  g.fillRect(c.dest_col_x, 0, 1, title_width);
 
   g.setColour(findColour(Skin::kTextComponentText, true));
-  Font regular = Fonts::instance()->proportional_light().withPointHeight(title_width * 0.4f);
-  Font sorted = Fonts::instance()->proportional_regular().withPointHeight(title_width * 0.4f);
+  float header_pt = std::max(7.0f, title_width * 0.38f);
+  Font regular = Fonts::instance()->proportional_light().withPointHeight(header_pt);
+  Font sorted = Fonts::instance()->proportional_regular().withPointHeight(header_pt);
+  auto pickLabel = [&](const char* full_txt, const char* short_txt, int col_w) -> const char* {
+    return (regular.getStringWidthFloat(String(full_txt)) <= static_cast<float>(col_w - 4)) ? full_txt : short_txt;
+  };
+
   g.setFont(sort_column_ == kNumber ? sorted : regular);
-  g.drawText("#", 0, 0, row_height, title_width, Justification::centred);
+  g.drawText("#", 0, 0, c.num_right, title_width, Justification::centred);
   g.setFont(sort_column_ == kSource ? sorted : regular);
-  g.drawText("SOURCE", row_height, 0, bipolar_x - row_height, title_width, Justification::centred);
+  g.drawText("SOURCE", c.num_right, 0, c.bipolar_col_x - c.num_right, title_width, Justification::centred);
+  int bip_w = c.stereo_col_x - c.bipolar_col_x;
   g.setFont(sort_column_ == kBipolar ? sorted : regular);
-  g.drawText("BIPOLAR", bipolar_x, 0, stereo_x - bipolar_x, title_width, Justification::centred);
+  g.drawText(pickLabel("BIPOLAR", "BIP", bip_w), c.bipolar_col_x, 0, bip_w, title_width, Justification::centred);
+  int str_w = c.morph_col_x - c.stereo_col_x;
   g.setFont(sort_column_ == kStereo ? sorted : regular);
-  g.drawText("STEREO", stereo_x, 0, morph_x - stereo_x, title_width, Justification::centred);
+  g.drawText(pickLabel("STEREO", "L/R", str_w), c.stereo_col_x, 0, str_w, title_width, Justification::centred);
+  int mrp_w = c.amount_col_x - c.morph_col_x;
   g.setFont(sort_column_ == kMorph ? sorted : regular);
-  g.drawText("MORPH", morph_x, 0, amount_x - morph_x, title_width, Justification::centred);
+  g.drawText(pickLabel("MORPH", "MRP", mrp_w), c.morph_col_x, 0, mrp_w, title_width, Justification::centred);
   g.setFont(sort_column_ == kAmount ? sorted : regular);
-  g.drawText("AMOUNT", amount_x, 0, destination_x - amount_x, title_width, Justification::centred);
+  g.drawText("AMOUNT", c.amount_col_x, 0, c.dest_col_x - c.amount_col_x, title_width, Justification::centred);
   g.setFont(sort_column_ == kDestination ? sorted : regular);
-  g.drawText("DESTINATION", destination_x - 0.5f * x_padding, 0,
-             getWidth() - destination_x + 0.5f * x_padding, title_width, Justification::centred);
+  g.drawText("DESTINATION", c.dest_col_x, 0, c.right_edge - c.dest_col_x, title_width, Justification::centred);
 
   int rounding = findValue(Skin::kBodyRounding);
   int widget_rounding = getWidgetRounding();
@@ -1034,8 +1162,6 @@ void ModulationMatrix::setRowPositions() {
 }
 
 void ModulationMatrix::resized() {
-  static constexpr float kScrollBarWidth = 13.0f;
-
   SynthSection::resized();
 
   int row_height = getRowHeight();
@@ -1049,7 +1175,7 @@ void ModulationMatrix::resized() {
 
   int preset_x = getWidth() / 2;
   int inset_y = std::max(2, static_cast<int>(std::round(title_width * 0.15f)));
-  int top_bar_height = title_width - 2 * inset_y;
+  int top_bar_height = std::max(12, title_width - 2 * inset_y);
   int top_bar_y = viewport_.getBottom() + getPadding() + inset_y;
   preset_selector_->setBounds(preset_x, top_bar_y, getWidth() - preset_x - widget_margin, top_bar_height);
 
@@ -1059,7 +1185,7 @@ void ModulationMatrix::resized() {
   grid_size_y_->setBounds(grid_y_x, top_bar_y, title_width, top_bar_height);
   grid_size_x_->setBounds(grid_x_x, top_bar_y, title_width, top_bar_height);
 
-  paint_pattern_->setPadding(getWidgetMargin());
+  paint_pattern_->setPadding(std::max(1, static_cast<int>(std::round(2.0f * size_ratio_))));
   int paint_pattern_width = 3 * top_bar_height;
   paint_pattern_->setBounds(grid_x_x - paint_pattern_width - widget_margin, top_bar_y,
                             paint_pattern_width, top_bar_height);
@@ -1075,7 +1201,7 @@ void ModulationMatrix::resized() {
   int container_height = kRowPadding + num_shown_ * (row_height + kRowPadding);
   container_.setBounds(0, title_width, matrix_width, container_height);
 
-  int scroll_bar_width = size_ratio_ * kScrollBarWidth;
+  int scroll_bar_width = std::max(8, static_cast<int>(std::round(mod_matrix_detail::kScrollBarWidth * size_ratio_)));
   scroll_bar_->setBounds(getWidth() - scroll_bar_width - 1, title_width, scroll_bar_width, matrix_height);
   scroll_bar_->setColor(findColour(Skin::kLightenScreen, true));
   setScrollBarRange();
@@ -1254,42 +1380,31 @@ void ModulationMatrix::rowSelected(ModulationMatrixRow* selected_row) {
 void ModulationMatrix::mouseDown(const MouseEvent& e) {
   if (e.position.y > getTitleWidth())
     return;
-  
-  int x = e.position.x;
-  int width = getWidth();
-  int x_padding = width * kPaddingWidthPercent;
-  int row_height = getRowHeight();
-  int y_padding = size_ratio_ * 3;
-  int component_height = row_height - 2 * y_padding;
-  int source_width = width * kSourceWidthPercent;
-  int destination_width = width * kDestinationWidthPercent;
-  int bipolar_x = source_width + 1.5f * x_padding;
-  int stereo_x = bipolar_x + component_height + x_padding;
-  int morph_x = stereo_x + component_height + x_padding;
-  int amount_x = morph_x + component_height + x_padding;
-  int destination_x = getWidth() - destination_width - 1.5f * x_padding;
-  
+
+  int x = static_cast<int>(e.position.x);
+  mod_matrix_detail::ColumnLayout c = mod_matrix_detail::computeColumns(getWidth(), getRowHeight(), size_ratio_);
+
   SortColumn sort_column = kNumColumns;
-  if (x < x_padding)
+  if (x < c.num_right)
     sort_column = kNumber;
-  else if (x < bipolar_x)
+  else if (x < c.bipolar_col_x)
     sort_column = kSource;
-  else if (x < stereo_x)
+  else if (x < c.stereo_col_x)
     sort_column = kBipolar;
-  else if (x < morph_x)
+  else if (x < c.morph_col_x)
     sort_column = kStereo;
-  else if (x < amount_x)
+  else if (x < c.amount_col_x)
     sort_column = kMorph;
-  else if (x < destination_x)
+  else if (x < c.dest_col_x)
     sort_column = kAmount;
   else
     sort_column = kDestination;
-  
+
   if (sort_column == sort_column_)
     sort_ascending_ = !sort_ascending_;
   else
     sort_ascending_ = true;
-  
+
   sort_column_ = sort_column;
   sort();
 }

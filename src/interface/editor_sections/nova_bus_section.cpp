@@ -3,12 +3,16 @@
 #include "nova_bus_section.h"
 
 #include "fonts.h"
+#include "nova_fx_telemetry.h"
 #include "nova_sidechain_bus.h"
 #include "nova_type.h"
 #include "skin.h"
 #include "synth_base.h"
 #include "synth_gui_interface.h"
 #include "synth_slider.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
   const char* kSlotNames[3] = { "A", "B", "C" };
@@ -21,6 +25,95 @@ namespace {
     "Kick Sidechain"
   };
 } // namespace
+
+NovaBusSection::BusTelemetryStrip::BusTelemetryStrip()
+    : OpenGlImageComponent("NovaBusTelemetryStrip") {
+  setInterceptsMouseClicks(false, false);
+  setUseAlpha(true);
+}
+
+bool NovaBusSection::BusTelemetryStrip::updateTelemetry(float gr_db, float out_peak_db, float clip_gr_db,
+                                                        bool bypassed, float size_ratio) {
+  bool changed = (std::abs(gr_db - gr_db_) >= 0.20f) ||
+                 (std::abs(out_peak_db - out_peak_db_) >= 0.45f) ||
+                 (std::abs(clip_gr_db - clip_gr_db_) >= 0.10f) ||
+                 (bypassed != bypassed_) ||
+                 (std::abs(size_ratio - size_ratio_) >= 0.02f);
+  if (!changed)
+    return false;
+  gr_db_ = gr_db;
+  out_peak_db_ = out_peak_db;
+  clip_gr_db_ = clip_gr_db;
+  bypassed_ = bypassed;
+  size_ratio_ = size_ratio;
+  redrawImage(true);
+  return true;
+}
+
+void NovaBusSection::BusTelemetryStrip::paint(Graphics& g) {
+  float w = static_cast<float>(getWidth());
+  float h = static_cast<float>(getHeight());
+  if (w < 36.0f || h < 12.0f)
+    return;
+
+  float scale = std::clamp(size_ratio_, 0.55f, 3.0f);
+  Rectangle<float> bg(0.5f, 0.5f, w - 1.0f, h - 1.0f);
+  g.setColour(Colour(0xff0a0b0d));
+  g.fillRoundedRectangle(bg, 4.0f * scale);
+  g.setColour(Colour(0x16ffffff));
+  g.drawRoundedRectangle(bg, 4.0f * scale, 0.8f);
+
+  float pad_x = 4.0f * scale;
+  float inner_w = std::max(12.0f, w - 2.0f * pad_x);
+  float bar_h = std::max(3.0f, std::min(4.5f, h * 0.20f));
+  float gr_y = h * 0.28f - bar_h * 0.5f;
+  float pk_y = h * 0.72f - bar_h * 0.5f;
+
+  // Top bar: Gain Reduction (Pump / Low SC / Vocal Pocket)
+  float gr_norm = bypassed_ ? 0.0f : std::clamp(gr_db_ / 18.0f, 0.0f, 1.0f);
+  g.setColour(Colour(0x1cffffff));
+  g.fillRoundedRectangle(pad_x, gr_y, inner_w, bar_h, bar_h * 0.5f);
+  if (gr_norm > 0.01f) {
+    float fw = std::max(2.0f, gr_norm * inner_w);
+    g.setColour(Colour(0xff00e5ff));
+    g.fillRoundedRectangle(pad_x + inner_w - fw, gr_y, fw, bar_h, bar_h * 0.5f);
+  }
+
+  // Bottom bar: Output Peak + Clip Alert
+  float pk_norm = std::clamp((out_peak_db_ + 60.0f) / 60.0f, 0.0f, 1.0f);
+  g.setColour(Colour(0x1cffffff));
+  g.fillRoundedRectangle(pad_x, pk_y, inner_w, bar_h, bar_h * 0.5f);
+  if (pk_norm > 0.01f) {
+    float fw = std::max(2.0f, pk_norm * inner_w);
+    bool hot = (out_peak_db_ >= -0.1f || clip_gr_db_ >= 0.1f);
+    bool warn = (out_peak_db_ >= -3.0f);
+    Colour pc = bypassed_ ? Colour(0xff6b7280)
+              : (hot ? Colour(0xffff453a) : (warn ? Colour(0xffffb340) : Colour(0xff30d158)));
+    g.setColour(pc);
+    g.fillRoundedRectangle(pad_x, pk_y, fw, bar_h, bar_h * 0.5f);
+  }
+
+  // Compact numeric readout when space permits (e.g. Perform card or wide console)
+  if (w >= 120.0f) {
+    g.setFont(NovaType::paramLabel(std::clamp(7.8f * scale, 7.0f, 9.5f)));
+    String txt;
+    if (bypassed_)
+      txt = "BYPASS";
+    else if (clip_gr_db_ >= 0.1f)
+      txt = "CLIP -" + String(clip_gr_db_, 1);
+    else if (gr_db_ >= 0.2f)
+      txt = "GR -" + String(gr_db_, 1) + " dB";
+    else if (out_peak_db_ > -60.0f)
+      txt = String(out_peak_db_, 1) + " dB";
+    else
+      txt = "OUT";
+    g.setColour(bypassed_ ? Colour(0xffffb340)
+              : (clip_gr_db_ >= 0.1f ? Colour(0xffff453a)
+              : (gr_db_ >= 0.2f ? Colour(0xff64d2ff) : Colour(0xff8e939b))));
+    g.drawText(txt, static_cast<int>(pad_x), 0, static_cast<int>(inner_w), static_cast<int>(h),
+               Justification::centredRight, false);
+  }
+}
 
 NovaBusSection::NovaBusSection(String name) : SynthSection(name), pump_rate_index_(0) {
   // NOVA 2.0: the always-filled cyan "NOVA LIVE" pill is replaced by a painted green dot + "LIVE"
@@ -95,6 +188,10 @@ NovaBusSection::NovaBusSection(String name) : SynthSection(name), pump_rate_inde
   addSlider(output_trim_knob_.get());
   output_trim_knob_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
   output_trim_knob_->setPopupPlacement(BubbleComponent::above);
+
+  telemetry_strip_ = std::make_unique<BusTelemetryStrip>();
+  addAndMakeVisible(telemetry_strip_.get());
+  addOpenGlComponent(telemetry_strip_.get());
 }
 
 NovaBusSection::~NovaBusSection() = default;
@@ -125,17 +222,22 @@ void NovaBusSection::paintBackground(Graphics& g) {
     g.fillRoundedRectangle(segment.toFloat(), rounding);
   }
 
-  // LIVE: green signal dot + T2 caption (no filled pill).
+  // LIVE: signal dot reflects bypass / SHM sidechain link state (color = state, not decoration).
   Rectangle<int> live = getLiveBounds();
   if (!live.isEmpty()) {
     float dot = std::max(4.0f, 6.0f * size_ratio_);
     float dot_x = live.getX();
     float dot_y = live.getCentreY() - dot * 0.5f;
-    g.setColour(Colour(0xff30d158));
+    Colour dot_col = bypassed_ ? Colour(0xffffb340)
+                   : (sc_source_mode_ > 0u ? Colour(0xff00e5ff) : Colour(0xff30d158));
+    g.setColour(dot_col);
     g.fillEllipse(dot_x, dot_y, dot, dot);
     setLabelFont(g);
+    if (bypassed_)
+      g.setColour(Colour(0xffffb340));
     int text_x = static_cast<int>(dot_x + dot + 6.0f * size_ratio_);
-    g.drawText("LIVE", text_x, live.getY(), live.getRight() - text_x, live.getHeight(),
+    const char* status_lbl = bypassed_ ? "DRY" : (sc_source_mode_ > 0u ? "SC" : "LIVE");
+    g.drawText(status_lbl, text_x, live.getY(), live.getRight() - text_x, live.getHeight(),
                Justification::centredLeft, false);
   }
 
@@ -189,10 +291,10 @@ void NovaBusSection::layoutConsole() {
   float r = size_ratio_;
   int w = getWidth();
   int h = getHeight();
-  int pad = std::max(6, static_cast<int>(12 * r));
-  int top_row_h = static_cast<int>(36 * r);
-  int btn_h = std::max(18, static_cast<int>(26 * r));
-  int btn_y = (top_row_h - btn_h) / 2 + static_cast<int>(4 * r);
+  int pad = std::max(3, static_cast<int>(std::round(12.0f * r)));
+  int top_row_h = static_cast<int>(std::round(36.0f * r));
+  int btn_h = std::max(12, static_cast<int>(std::round(26.0f * r)));
+  int btn_y = (top_row_h - btn_h) / 2 + static_cast<int>(std::round(4.0f * r));
   int x = pad;
 
   // [ * LIVE ]  [ A | B | C ]  [ Save v ]                    RATE [ 1/2 v ]
@@ -212,10 +314,26 @@ void NovaBusSection::layoutConsole() {
   int rate_w = static_cast<int>(64 * r);
   pump_rate_btn_->setBounds(w - pad - rate_w, btn_y, rate_w, btn_h);
 
+  // Slim live GR + Output Peak strip centered in the open gap between Save and RATE.
+  if (telemetry_strip_) {
+    int rate_lbl_w = static_cast<int>(40 * r);
+    int strip_x = snap_save_btn_->getRight() + static_cast<int>(8 * r);
+    int strip_right = pump_rate_btn_->getX() - rate_lbl_w - static_cast<int>(10 * r);
+    int strip_w = strip_right - strip_x;
+    if (strip_w >= static_cast<int>(40 * r)) {
+      int strip_h = std::max(14, btn_h - static_cast<int>(6 * r));
+      telemetry_strip_->setVisible(true);
+      telemetry_strip_->setBounds(strip_x, btn_y + (btn_h - strip_h) / 2, strip_w, strip_h);
+    }
+    else {
+      telemetry_strip_->setVisible(false);
+    }
+  }
+
   // Six producer-bus knobs with T2 captions underneath.
   int bus_y = top_row_h + static_cast<int>(8 * r);
-  int label_reserve = static_cast<int>(findValue(Skin::kLabelBackgroundHeight)) + static_cast<int>(6 * r);
-  int knob_h = std::max(30, h - bus_y - label_reserve);
+  int label_reserve = static_cast<int>(findValue(Skin::kLabelBackgroundHeight)) + std::max(2, static_cast<int>(std::round(6.0f * r)));
+  int knob_h = std::max(16, h - bus_y - label_reserve);
   int cell_w = (w - 2 * pad) / 6;
   SynthSlider* knobs[6] = { sub_mono_knob_.get(), pocket_hpf_knob_.get(), sc_low_knob_.get(),
                             pump_depth_knob_.get(), vocal_pocket_knob_.get(), output_trim_knob_.get() };
@@ -248,6 +366,15 @@ void NovaBusSection::layoutPerformCard() {
   live_badge_->setBounds(pad + (inner_w - live_w) / 2, row_y, live_w, row_h);
   int rate_w = static_cast<int>(72 * r);
   pump_rate_btn_->setBounds(w - pad - rate_w, row_y, rate_w, row_h);
+
+  // Slim live GR + Output Peak strip aligned right of the "Output Bus" title row.
+  if (telemetry_strip_) {
+    int bus_title_y = snap_save_btn_->getBottom() + static_cast<int>(28 * r);
+    int title_h = static_cast<int>(18 * r);
+    int strip_w = std::min(static_cast<int>(188 * r), inner_w / 2);
+    telemetry_strip_->setVisible(true);
+    telemetry_strip_->setBounds(w - pad - strip_w, bus_title_y, strip_w, std::max(16, title_h));
+  }
 
   // 3 x 2 Output Bus grid below the "Output Bus" title (capped cell height to avoid vertical voids).
   int grid_y = row_y + row_h + static_cast<int>(28 * r) + static_cast<int>(18 * r) + static_cast<int>(10 * r);
@@ -370,6 +497,7 @@ void NovaBusSection::buttonClicked(Button* clicked_button) {
         s2->endChangeGesture("nova_pump_rate");
       }
     });
+    pump_rate_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -433,4 +561,50 @@ void NovaBusSection::buttonClicked(Button* clicked_button) {
 
 void NovaBusSection::sliderValueChanged(Slider* changed_slider) {
   SynthSection::sliderValueChanged(changed_slider);
+}
+
+void NovaBusSection::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  if ((++telemetry_frame_div_ & 1) == 0) {
+    SynthGuiInterface* gui = findParentComponentOfClass<SynthGuiInterface>();
+    SynthBase* synth = gui ? gui->getSynth() : nullptr;
+    if (synth) {
+      const vital::NovaFxTelemetry& tel = synth->getFxTelemetry();
+      auto& ctrls = synth->getControls();
+      bool live_bypass = ctrls.count("bypass") ? (ctrls["bypass"]->value() >= 0.5f) : false;
+      uint32_t live_sc = tel.sc_source_mode.load(std::memory_order_relaxed);
+      if (live_bypass != bypassed_ || live_sc != sc_source_mode_) {
+        bypassed_ = live_bypass;
+        sc_source_mode_ = live_sc;
+        Component::SafePointer<NovaBusSection> safe(this);
+        MessageManager::callAsync([safe]() {
+          if (NovaBusSection* p = safe.getComponent())
+            p->repaintBackground();
+        });
+      }
+      if (ctrls.count("nova_pump_rate")) {
+        int live_rate = std::clamp(static_cast<int>(std::lround(ctrls["nova_pump_rate"]->value())), 0, 4);
+        if (live_rate != pump_rate_index_) {
+          pump_rate_index_ = live_rate;
+          Component::SafePointer<NovaBusSection> safe(this);
+          MessageManager::callAsync([safe]() {
+            if (NovaBusSection* p = safe.getComponent())
+              p->updateRateButtonText();
+          });
+        }
+      }
+      if (telemetry_strip_ && telemetry_strip_->isVisible()) {
+        float pump_db = tel.pump_gain_db.load(std::memory_order_relaxed);
+        float sc_low = tel.sc_low_gr_db.load(std::memory_order_relaxed);
+        float vox_pkt = tel.vox_pocket_gr_db.load(std::memory_order_relaxed);
+        float total_gr = std::max({ std::abs(pump_db), sc_low, vox_pkt });
+        telemetry_strip_->updateTelemetry(
+            total_gr,
+            tel.out_peak_db.load(std::memory_order_relaxed),
+            tel.soft_clip_gr_db.load(std::memory_order_relaxed),
+            bypassed_,
+            size_ratio_);
+      }
+    }
+  }
+  SynthSection::renderOpenGlComponents(open_gl, animate);
 }

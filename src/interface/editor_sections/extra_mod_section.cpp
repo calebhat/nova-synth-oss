@@ -39,6 +39,7 @@ namespace {
 }
 
 ExtraModSection::ExtraModSection(String name, SynthGuiData* synth_data) : SynthSection(name) {
+#if !NOVA_FX_PLUGIN
   other_modulations_ = std::make_unique<ModulationTabSelector>("OTHER", 2, kModulationStrings);
   other_modulations_->getButton(0)->overrideText("PITCH");
   other_modulations_->getButton(1)->overrideText("MOD");
@@ -46,6 +47,7 @@ ExtraModSection::ExtraModSection(String name, SynthGuiData* synth_data) : SynthS
   addSubSection(other_modulations_.get());
   other_modulations_->registerModulationButtons(this);
   other_modulations_->setVertical(true);
+#endif
 
   macro_knobs_ = std::make_unique<MacroKnobSection>("MACRO");
   addSubSection(macro_knobs_.get());
@@ -57,12 +59,14 @@ void ExtraModSection::paintBackground(Graphics& g) {
   // NOVA 2.0: one T2 card for the whole bank (wheel sources + macros) instead of 10 boxes.
   paintBody(g);
 
-  g.saveState();
-  Rectangle<int> bounds = getLocalArea(other_modulations_.get(), other_modulations_->getLocalBounds());
-  g.reduceClipRegion(bounds);
-  g.setOrigin(bounds.getTopLeft());
-  other_modulations_->paintBackground(g);
-  g.restoreState();
+  if (other_modulations_) {
+    g.saveState();
+    Rectangle<int> bounds = getLocalArea(other_modulations_.get(), other_modulations_->getLocalBounds());
+    g.reduceClipRegion(bounds);
+    g.setOrigin(bounds.getTopLeft());
+    other_modulations_->paintBackground(g);
+    g.restoreState();
+  }
 
   paintChildrenBackgrounds(g);
   paintBorder(g);
@@ -83,19 +87,25 @@ void ExtraModSection::setPerformLayout(bool perform) {
 void ExtraModSection::resized() {
   int padding = getPadding();
   int inset = std::max(2, static_cast<int>(std::round(4.0f * size_ratio_)));
-  // Decoupled from kModulationButtonWidth: 74px fits full "PITCH [M]" & "MOD [M]" without ellipsis.
-  int mod_width = static_cast<int>(74 * size_ratio_);
-  int macro_x = mod_width + padding;
-  int macro_w = std::max(200, getWidth() - macro_x - inset);
+  if (other_modulations_) {
+    // Decoupled from kModulationButtonWidth: 74px fits full "PITCH [M]" & "MOD [M]" without ellipsis.
+    int mod_width = static_cast<int>(std::round(74.0f * size_ratio_));
+    int macro_x = mod_width + padding;
+    int macro_w = std::max(1, getWidth() - macro_x - inset);
 
-  other_modulations_->setBounds(inset, inset, mod_width - inset, getHeight() - 2 * inset);
-  macro_knobs_->setBounds(macro_x, 0, macro_w, getHeight());
+    other_modulations_->setBounds(inset, inset, std::max(1, mod_width - inset), std::max(1, getHeight() - 2 * inset));
+    macro_knobs_->setBounds(macro_x, 0, macro_w, getHeight());
 
-  // The wheel-source rail sits on the card: fill its gutter with the card tone, not the canvas.
-  Colour body = findColour(Skin::kBody, true);
-  if (!body.isTransparent())
-    other_modulations_->setColour(Skin::kBackground, body);
+    // The wheel-source rail sits on the card: fill its gutter with the card tone, not the canvas.
+    Colour body = findColour(Skin::kBody, true);
+    if (!body.isTransparent())
+      other_modulations_->setColour(Skin::kBackground, body);
+  }
+  else {
+    macro_knobs_->setBounds(inset, 0, std::max(1, getWidth() - 2 * inset), getHeight());
+  }
 
   SynthSection::resized();
-  other_modulations_->setFontSize(getModFontSize());
+  if (other_modulations_)
+    other_modulations_->setFontSize(getModFontSize());
 }

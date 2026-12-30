@@ -77,7 +77,9 @@ namespace vital {
       void setSampleRate(int sample_rate) override;
       void setOversampleAmount(int oversample_amount) override;
       void setupBuffersForSampleRate(int sample_rate);
+      void ensureBuffersAllocated();
       void hardReset() override;
+      void setWetDuckGain(float gain) noexcept { wet_duck_gain_ = gain; }
 
       force_inline poly_float readFeedback(const mono_float* const* lookups, poly_float offset) {
         poly_float write_offset = poly_float(write_index_) - offset;
@@ -133,10 +135,15 @@ namespace vital {
       poly_float sample_delay_increment_;
       poly_float dry_;
       poly_float wet_;
+      float wet_duck_gain_;
       int write_index_;
 
       int max_allpass_size_;
       int max_feedback_size_;
+      int allocated_allpass_size_;
+      int allocated_feedback_size_;
+      int pending_sample_rate_;
+      bool buffers_allocated_;
       int feedback_mask_;
       poly_mask allpass_mask_;
       int poly_allpass_mask_;

@@ -17,6 +17,9 @@
 #include "compressor.h"
 #include "futils.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace vital {
   
   namespace {
@@ -43,7 +46,8 @@ namespace vital {
 
   Compressor::Compressor(mono_float base_attack_ms_first, mono_float base_release_ms_first,
                          mono_float base_attack_ms_second, mono_float base_release_ms_second) :
-      Processor(kNumInputs, kNumOutputs), input_mean_squared_(0.0f) {
+      Processor(kNumInputs, kNumOutputs), input_mean_squared_(0.0f),
+      sc_ic1_(0.0f), sc_ic2_(0.0f), last_gr_db_first_(0.0f), last_gr_db_second_(0.0f) {
     base_attack_ms_ = utils::maskLoad(poly_float(base_attack_ms_second), base_attack_ms_first, constants::kFirstMask);
     poly_float second_release = base_release_ms_second;
     base_release_ms_ = utils::maskLoad(second_release, base_release_ms_first, constants::kFirstMask);
@@ -90,12 +94,47 @@ namespace vital {
     poly_float lower_ratio = utils::clamp(input(kLowerRatio)->at(0), -1.0f, 1.0f) * 0.5f;
     poly_mask upward_mask = poly_float::greaterThan(lower_ratio, 0.0f);
 
+    poly_float stereo_link = utils::clamp(input(kStereoLink)->at(0), 0.0f, 1.0f);
+    float sc_hpf_hz = std::clamp(input(kSidechainHpf)->at(0)[0], 0.0f, 250.0f);
+    bool use_sc_hpf = (sc_hpf_hz > 5.0f);
+    float sc_a1 = 0.0f, sc_a2 = 0.0f, sc_a3 = 0.0f, sc_blend = 0.0f;
+    constexpr float kButterK = 1.4142135623730951f;
+    if (use_sc_hpf) {
+      float sr = std::max(8000.0f, static_cast<float>(getSampleRate()));
+      float fc = std::clamp(sc_hpf_hz, 10.0f, sr * 0.45f);
+      float g = std::tan(kPi * fc / sr);
+      sc_a1 = 1.0f / (1.0f + g * (g + kButterK));
+      sc_a2 = g * sc_a1;
+      sc_a3 = g * sc_a2;
+      sc_blend = std::clamp((sc_hpf_hz - 5.0f) / 10.0f, 0.0f, 1.0f);
+    }
+    else {
+      sc_ic1_ = 0.0f;
+      sc_ic2_ = 0.0f;
+    }
+
+    poly_float sc_ic1 = sc_ic1_;
+    poly_float sc_ic2 = sc_ic2_;
+    poly_float min_upper_mult(1.0f);
+
     poly_float low_enveloped_mean_squared = low_enveloped_mean_squared_;
     poly_float high_enveloped_mean_squared = high_enveloped_mean_squared_;
 
     for (int i = 0; i < num_samples; ++i) {
       poly_float sample = audio_in[i];
-      poly_float sample_squared = sample * sample;
+      poly_float det_sample = sample;
+      if (use_sc_hpf) {
+        poly_float v3 = sample - sc_ic2;
+        poly_float v1 = sc_ic1 * sc_a1 + v3 * sc_a2;
+        poly_float v2 = sc_ic2 + sc_ic1 * sc_a2 + v3 * sc_a3;
+        sc_ic1 = v1 * 2.0f - sc_ic1;
+        sc_ic2 = v2 * 2.0f - sc_ic2;
+        poly_float hp = sample - v1 * kButterK - v2;
+        det_sample = utils::interpolate(sample, hp, sc_blend);
+      }
+      poly_float sample_squared = det_sample * det_sample;
+      poly_float linked_squared = (sample_squared + utils::swapStereo(sample_squared)) * 0.5f;
+      sample_squared = utils::interpolate(sample_squared, linked_squared, stereo_link);
 
       poly_mask high_attack_mask = poly_float::greaterThan(sample_squared, high_enveloped_mean_squared);
       poly_float high_samples = utils::maskLoad(envelope_release_samples, envelope_attack_samples, high_attack_mask);
@@ -106,6 +145,7 @@ namespace vital {
 
       poly_float upper_mag_delta = upper_threshold / high_enveloped_mean_squared;
       poly_float upper_mult = futils::pow(upper_mag_delta, upper_ratio);
+      min_upper_mult = utils::min(min_upper_mult, upper_mult);
 
       poly_mask low_attack_mask = poly_float::greaterThan(sample_squared, low_enveloped_mean_squared);
       poly_float low_samples = utils::maskLoad(envelope_release_samples, envelope_attack_samples, low_attack_mask);
@@ -133,6 +173,18 @@ namespace vital {
 
     low_enveloped_mean_squared_ = low_enveloped_mean_squared;
     high_enveloped_mean_squared_ = high_enveloped_mean_squared;
+    sc_ic1_ = sc_ic1;
+    sc_ic2_ = sc_ic2;
+
+    float mix_val = std::clamp(input(kMix)->at(0)[0], 0.0f, 1.0f);
+    float m1 = std::min(min_upper_mult[0], min_upper_mult[1]);
+    float m2 = std::min(min_upper_mult[2], min_upper_mult[3]);
+    last_gr_db_first_ = (m1 < 0.9999f)
+        ? std::clamp(-20.0f * std::log10(std::max(1e-4f, m1)) * mix_val, 0.0f, 36.0f)
+        : 0.0f;
+    last_gr_db_second_ = (m2 < 0.9999f)
+        ? std::clamp(-20.0f * std::log10(std::max(1e-4f, m2)) * mix_val, 0.0f, 36.0f)
+        : 0.0f;
   }
 
   void Compressor::scaleOutput(const poly_float* audio_input, int num_samples) {
@@ -160,6 +212,10 @@ namespace vital {
     output_mean_squared_ = 0.0f;
     output_mult_ = 0.0f;
     mix_ = 0.0f;
+    sc_ic1_ = 0.0f;
+    sc_ic2_ = 0.0f;
+    last_gr_db_first_ = 0.0f;
+    last_gr_db_second_ = 0.0f;
 
     high_enveloped_mean_squared_ = 0.0f;
     low_enveloped_mean_squared_ = 0.0f;
@@ -181,7 +237,8 @@ namespace vital {
   MultibandCompressor::MultibandCompressor() :
       Processor(kNumInputs, kNumOutputs), low_band_filter_(120.0f), band_high_filter_(2500.0f),
       low_band_compressor_(kLowAttackMs, kLowReleaseMs, kBandAttackMs, kBandReleaseMs),
-      band_high_compressor_(kBandAttackMs, kBandReleaseMs, kHighAttackMs, kHighReleaseMs) {
+      band_high_compressor_(kBandAttackMs, kBandReleaseMs, kHighAttackMs, kHighReleaseMs),
+      last_gr_db_(0.0f) {
     was_low_enabled_ = false;
     was_high_enabled_ = false;
 
@@ -193,6 +250,8 @@ namespace vital {
     low_band_compressor_.useInput(input(kAttack), Compressor::kAttack);
     low_band_compressor_.useInput(input(kRelease), Compressor::kRelease);
     low_band_compressor_.useInput(input(kMix), Compressor::kMix);
+    low_band_compressor_.useInput(input(kStereoLink), Compressor::kStereoLink);
+    low_band_compressor_.useInput(input(kSidechainHpf), Compressor::kSidechainHpf);
 
     band_high_compressor_.plug(&band_high_upper_threshold_, Compressor::kUpperThreshold);
     band_high_compressor_.plug(&band_high_lower_threshold_, Compressor::kLowerThreshold);
@@ -202,6 +261,8 @@ namespace vital {
     band_high_compressor_.useInput(input(kAttack), Compressor::kAttack);
     band_high_compressor_.useInput(input(kRelease), Compressor::kRelease);
     band_high_compressor_.useInput(input(kMix), Compressor::kMix);
+    band_high_compressor_.useInput(input(kStereoLink), Compressor::kStereoLink);
+    band_high_compressor_.useInput(input(kSidechainHpf), Compressor::kSidechainHpf);
   }
 
   void MultibandCompressor::setOversampleAmount(int oversample) {
@@ -225,6 +286,7 @@ namespace vital {
     band_high_filter_.reset(reset_mask);
     low_band_compressor_.reset(reset_mask);
     band_high_compressor_.reset(reset_mask);
+    last_gr_db_ = 0.0f;
 
     output(kLowInputMeanSquared)->buffer[0] = 0.0f;
     output(kLowOutputMeanSquared)->buffer[0] = 0.0f;
@@ -329,22 +391,30 @@ namespace vital {
       const poly_float* band_high_buffer = band_high_filter_.output(LinkwitzRileyFilter::kAudioHigh)->buffer;
       band_high_compressor_.processWithInput(band_high_buffer, num_samples);
       writeAllCompressorOutputs(num_samples, audio_out);
+      last_gr_db_ = std::max({ low_band_compressor_.getLastGrDbFirst(),
+                               low_band_compressor_.getLastGrDbSecond(),
+                               band_high_compressor_.getLastGrDbSecond() });
     }
     else if (low_enabled) {
       low_band_filter_.processWithInput(audio_in, num_samples);
       packFilterOutput(&low_band_filter_, num_samples, audio_out);
       low_band_compressor_.processWithInput(audio_out, num_samples);
       writeCompressorOutputs(&low_band_compressor_, num_samples, audio_out);
+      last_gr_db_ = std::max(low_band_compressor_.getLastGrDbFirst(),
+                             low_band_compressor_.getLastGrDbSecond());
     }
     else if (high_enabled) {
       band_high_filter_.processWithInput(audio_in, num_samples);
       packFilterOutput(&band_high_filter_, num_samples, audio_out);
       band_high_compressor_.processWithInput(audio_out, num_samples);
       writeCompressorOutputs(&band_high_compressor_, num_samples, audio_out);
+      last_gr_db_ = std::max(band_high_compressor_.getLastGrDbFirst(),
+                             band_high_compressor_.getLastGrDbSecond());
     }
     else {
       band_high_compressor_.processWithInput(audio_in, num_samples);
       utils::copyBuffer(audio_out, band_high_compressor_.output(Compressor::kAudioOut)->buffer, num_samples);
+      last_gr_db_ = band_high_compressor_.getLastGrDbFirst();
     }
 
     poly_float low_band_input_ms = low_band_compressor_.getInputMeanSquared();

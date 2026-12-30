@@ -301,8 +301,9 @@ void LfoSection::resized() {
   grid_size_x_->setBounds(grid_size_y_->getX() - title_width - widget_margin, inset_y, title_width, top_height);
 
   paint_->setBounds(widget_margin, inset_y, top_height, top_height);
-  int pattern_width = grid_size_x_->getX() - paint_->getRight() - widget_margin;
-  paint_pattern_->setPadding(getWidgetMargin());
+  int pattern_width = std::max(0, grid_size_x_->getX() - paint_->getRight() - widget_margin);
+  int pat_pad = std::max(1, static_cast<int>(std::round(2.0f * size_ratio_)));
+  paint_pattern_->setPadding(pat_pad);
   paint_pattern_->setBounds(paint_->getRight(), inset_y, pattern_width, top_height);
 
   SynthSection::resized();

@@ -20,6 +20,7 @@
 #include "fonts.h"
 #include "load_save.h"
 #include "nova_transport_toggle.h"
+#include "nova_type.h"
 #include "paths.h"
 #include "open_gl_component.h"
 #include "synth_section.h"
@@ -102,7 +103,8 @@ void PopupDisplay::setContent(const std::string& text, Rectangle<int> bounds,
   Font font = Fonts::instance()->proportional_light().withPointHeight(height * 0.5f * mult);
   int padding = height / 4;
   int buffer = padding * 2 + 2;
-  int width = (font.getStringWidth(text) / getPixelMultiple()) + buffer;
+  String safe_text = NovaType::ascii(String(text));
+  int width = (font.getStringWidth(safe_text) / std::max(1, getPixelMultiple())) + buffer;
 
   int middle_x = bounds.getX() + bounds.getWidth() / 2;
   int middle_y = bounds.getY() + bounds.getHeight() / 2;
@@ -116,7 +118,7 @@ void PopupDisplay::setContent(const std::string& text, Rectangle<int> bounds,
   else if (placement == BubbleComponent::right)
     setBounds(bounds.getRight(), middle_y - height / 2, width, height);
 
-  text_.setText(text);
+  text_.setText(safe_text);
   text_.setTextSize(height * 0.5f);
 }
 
@@ -179,7 +181,7 @@ int PopupList::getBrowseWidth() {
   int check_reserve = show_selected_ ? static_cast<int>(std::round(22.0f * size_ratio_)) : 0;
   int buffer = getTextPadding() * 2 + check_reserve + 6;
   for (int i = 0; i < selections_.size(); ++i)
-    max_width = std::max(max_width, font.getStringWidth(selections_.items[i].name) / std::max(1, getPixelMultiple()) + buffer);
+    max_width = std::max(max_width, font.getStringWidth(NovaType::ascii(selections_.items[i].name)) / std::max(1, getPixelMultiple()) + buffer);
 
   return max_width;
 }
@@ -352,7 +354,7 @@ void PopupList::redoImage() {
                                            PathStrokeType::curved, PathStrokeType::rounded));
       }
       g.setColour(is_sel ? Colour(0xfff5f8fc) : text_color);
-      String name = selections_.items[i].name;
+      String name = NovaType::ascii(selections_.items[i].name);
       g.drawText(name, padding, row_height * i, width, row_height, Justification::centredLeft, true);
     }
   }
@@ -874,15 +876,18 @@ void SelectionList::viewPositionChanged() {
 }
 
 void SelectionList::loadBrowserCache(int start_index, int end_index) {
-  int mult = getPixelMultiple();
+  int mult = std::max(1, getPixelMultiple());
   int row_height = getRowHeight() * mult;
   int image_width = getWidth() * mult;
+  if (row_height <= 0 || image_width <= 0)
+    return;
 
-  int padding = getIconPadding();
+  int padding = getIconPadding() * mult;
+  int scroll_bar_w = static_cast<int>(std::round(kScrollBarWidth * size_ratio_)) * mult;
   int icon_x = padding;
   int icon_width = row_height;
   int name_x = icon_x + icon_width + padding;
-  int name_width = image_width - name_x;
+  int name_width = std::max(8, image_width - scroll_bar_w - name_x);
 
   end_index = std::min(static_cast<int>(filtered_selections_.size()), end_index);
   Font font = Fonts::instance()->proportional_light().withPointHeight(row_height * 0.55f);
@@ -900,7 +905,7 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
   Rectangle<float> folder_bounds(icon_x + (icon_width - folder_draw_width) / 2.0f, folder_y,
                                  folder_draw_width, folder_draw_width);
   folder.applyTransform(folder.getTransformToScaleToFit(folder_bounds, true));
-  PathStrokeType icon_stroke(1.0f, PathStrokeType::curved);
+  PathStrokeType icon_stroke(std::max(1.0f, 1.0f * mult), PathStrokeType::curved);
 
   Colour text_color = findColour(Skin::kTextComponentText, true);
   Colour icon_unselected = text_color.withMultipliedAlpha(0.5f);
@@ -912,9 +917,11 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
 
     File selection = filtered_selections_[i];
     String name = selection.getFileNameWithoutExtension();
+    int indent = 0;
     if (selection.isDirectory()) {
       int parents = getFolderDepth(selection);
-      g.addTransform(AffineTransform::translation(Point<int>(parents * folder_draw_width, 0)));
+      indent = static_cast<int>(std::round(parents * folder_draw_width));
+      g.addTransform(AffineTransform::translation(Point<int>(indent, 0)));
 
       if (name == String(passthrough_name_))
         name = selection.getParentDirectory().getFileNameWithoutExtension();
@@ -928,7 +935,7 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
     else if (selection.getFileName() == String(kAddFolderName)) {
       g.setColour(icon_unselected);
       Path add_folder_path;
-      float dashes[2] = { 4.0f * size_ratio_, 2.0f * size_ratio_ };
+      float dashes[2] = { 4.0f * size_ratio_ * mult, 2.0f * size_ratio_ * mult };
       icon_stroke.createDashedStroke(add_folder_path, folder, dashes, 2);
       g.fillPath(add_folder_path);
     }
@@ -945,7 +952,8 @@ void SelectionList::loadBrowserCache(int start_index, int end_index) {
 
     g.setColour(text_color);
     g.setFont(font);
-    g.drawText(name, name_x, 0, name_width - 2 * padding, row_height, Justification::centredLeft, true);
+    int draw_w = std::max(8, name_width - 2 * padding - indent);
+    g.drawText(NovaType::ascii(name), name_x, 0, draw_w, row_height, Justification::centredLeft, true);
     rows_[i % kNumCachedRows].setOwnImage(row_image);
     is_additional_[i % kNumCachedRows] = additional_roots_.contains(selection);
   }
@@ -1234,7 +1242,7 @@ void DualPopupSelector::setPosition(Point<int> position, int width, Rectangle<in
     PopupItems sub = left_list_->getSelectionItems(i);
     best_list_h = std::max(best_list_h, sub.size() * row_h);
     for (int j = 0; j < sub.size(); ++j) {
-      int item_w = right_font.getStringWidth(sub.items[j].name) / mult + right_extra;
+      int item_w = right_font.getStringWidth(NovaType::ascii(sub.items[j].name)) / mult + right_extra;
       max_right_w = std::max(max_right_w, item_w);
     }
   }

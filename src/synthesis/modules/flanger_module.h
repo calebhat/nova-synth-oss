@@ -38,11 +38,27 @@ namespace vital {
       virtual ~FlangerModule();
 
       void init() override;
-      void hardReset() override { delay_->hardReset(); }
+      void hardReset() override {
+        phase_ = 0.0f;
+        if (delay_)
+          delay_->hardReset();
+      }
+      void setSampleRate(int sample_rate) override {
+        SynthModule::setSampleRate(sample_rate);
+        if (delay_) {
+          delay_->setSampleRate(sample_rate);
+          int max_samples = std::min(40000, std::max(12000, getSampleRate() / 4));
+          delay_->setMaxSamples(max_samples);
+        }
+      }
       void enable(bool enable) override {
         SynthModule::enable(enable);
+        if (enable && delay_) {
+          int max_samples = std::min(40000, std::max(12000, getSampleRate() / 4));
+          delay_->ensureAllocated(max_samples);
+        }
         process(1);
-        if (!enable)
+        if (!enable && delay_)
           delay_->hardReset();
       }
 

@@ -1406,8 +1406,8 @@ std::vector<std::string> LoadSave::inferTagsFromJson(const json& data, const Str
       for (const auto& wt : (*s)["wavetables"]) {
         if (wt.is_object() && wt.count("name") && wt["name"].is_string()) {
           String wtn = String(wt["name"].get<std::string>()).toLowerCase();
-          if (wtn.contains("caleb") || wtn.contains("fried") || wtn.contains("nova")) {
-            addTag("caleb-wt");
+          if (wtn.contains("custom") || wtn.contains("fried") || wtn.contains("nova")) {
+            addTag("custom-wt");
             break;
           }
         }
@@ -1422,7 +1422,7 @@ std::vector<std::string> LoadSave::inferTagsFromJson(const json& data, const Str
   if (hint.contains("dark")) addTag("dark");
   if (hint.contains("air") || hint.contains("shimmer")) addTag("air");
   if (hint.contains("punk") || hint.contains("growl") || hint.contains("grit")) addTag("gritty");
-  if (hint.contains("caleb")) addTag("caleb-vox");
+  if (hint.contains("custom") && (hint.contains("vox") || hint.contains("vocal"))) addTag("custom-vox");
   if (tags.size() < 3 && s && getNum("nova_pocket_hpf_hz") >= 100.0)
     addTag("pocket-hpf");
   if (tags.size() < 3 && s && getNum("compressor_on") > 0.5 && getNum("compressor_mix") >= 0.3)
@@ -1459,8 +1459,12 @@ String LoadSave::buildSonicRecipeSummaryFromJson(const json& data, const String&
 
   String line1 = "ROLE: " + canon_style + "  |  SEC: " + canon_sec + snap_tag;
 
+#if NOVA_FX_PLUGIN
+  bool is_fx_style = true;
+#else
   bool is_fx_style = (canon_style == "Vocal FX" || canon_style == "Bus / Pump FX" ||
                       file_hint.toLowerCase().contains(".novasynthfx"));
+#endif
   StringArray core_parts;
   if (is_fx_style) {
     double psnap = getNum("nova_pitch_snap");
@@ -1617,15 +1621,31 @@ void LoadSave::invalidateCachedPresetMeta(const File& file) {
   metaCacheMap().erase(key);
 }
 
+namespace {
+  struct PresetWarmState {
+    std::atomic<bool> cancel{ false };
+    std::thread worker;
+    ~PresetWarmState() {
+      cancel.store(true, std::memory_order_release);
+      if (worker.joinable())
+        worker.join();
+    }
+  };
+} // namespace
+
 void LoadSave::warmPresetMetaCacheAsync() {
+  static PresetWarmState state;
   static std::once_flag once;
   std::call_once(once, []() {
-    std::thread([]() {
+    state.worker = std::thread([]() {
       Array<File> presets;
       LoadSave::getAllPresets(presets);
-      for (int i = 0; i < presets.size(); ++i)
+      for (int i = 0; i < presets.size(); ++i) {
+        if (state.cancel.load(std::memory_order_acquire))
+          return;
         LoadSave::getCachedPresetMeta(presets[i]);
-    }).detach();
+      }
+    });
   });
 }
 
@@ -2622,8 +2642,8 @@ std::vector<File> LoadSave::getDirectories(const String& folder_name) {
 std::vector<File> LoadSave::getPresetDirectories() {
   std::vector<File> dirs;
   File home = File::getSpecialLocation(File::userHomeDirectory);
-  File patches_dir = home.getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb/NOVA-Synth-Patches");
-  File fx_dir = home.getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb/NOVA-Synth-FX");
+  File patches_dir = home.getChildFile("Bitwig Studio/Library/Presets/NOVA-User/NOVA-Synth-Patches");
+  File fx_dir = home.getChildFile("Bitwig Studio/Library/Presets/NOVA-User/NOVA-Synth-FX");
   if (!patches_dir.exists()) patches_dir.createDirectory();
   if (!fx_dir.exists()) fx_dir.createDirectory();
 
@@ -2648,11 +2668,11 @@ std::vector<File> LoadSave::getPresetDirectories() {
 
 std::vector<File> LoadSave::getWavetableDirectories() {
   std::vector<File> dirs;
-  File caleb_wt = getUserWavetableDirectory();
-  if (caleb_wt.exists() && caleb_wt.isDirectory())
-    dirs.push_back(caleb_wt);
+  File user_wt = getUserWavetableDirectory();
+  if (user_wt.exists() && user_wt.isDirectory())
+    dirs.push_back(user_wt);
   for (const File& d : getDirectories(kWavetableFolderName)) {
-    if (d != caleb_wt)
+    if (d != user_wt)
       dirs.push_back(d);
   }
   return dirs;
@@ -2680,14 +2700,14 @@ File LoadSave::getUserDirectory() {
 File LoadSave::getUserPresetDirectory() {
   File home = File::getSpecialLocation(File::userHomeDirectory);
 #if NOVA_FX_PLUGIN
-  File caleb_dir = home.getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb/NOVA-Synth-FX");
+  File user_dir = home.getChildFile("Bitwig Studio/Library/Presets/NOVA-User/NOVA-Synth-FX");
 #else
-  File caleb_dir = home.getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb/NOVA-Synth-Patches");
+  File user_dir = home.getChildFile("Bitwig Studio/Library/Presets/NOVA-User/NOVA-Synth-Patches");
 #endif
-  if (!caleb_dir.exists())
-    caleb_dir.createDirectory();
-  if (caleb_dir.exists() && caleb_dir.isDirectory())
-    return caleb_dir;
+  if (!user_dir.exists())
+    user_dir.createDirectory();
+  if (user_dir.exists() && user_dir.isDirectory())
+    return user_dir;
   File directory = getUserDirectory().getChildFile(kPresetFolderName);
   if (!directory.exists())
     directory.createDirectory();
@@ -2696,11 +2716,11 @@ File LoadSave::getUserPresetDirectory() {
 
 File LoadSave::getUserWavetableDirectory() {
   File home = File::getSpecialLocation(File::userHomeDirectory);
-  File caleb_dir = home.getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb/NOVA-Synth-Wavetables");
-  if (!caleb_dir.exists())
-    caleb_dir.createDirectory();
-  if (caleb_dir.exists() && caleb_dir.isDirectory())
-    return caleb_dir;
+  File user_dir = home.getChildFile("Bitwig Studio/Library/Presets/NOVA-User/NOVA-Synth-Wavetables");
+  if (!user_dir.exists())
+    user_dir.createDirectory();
+  if (user_dir.exists() && user_dir.isDirectory())
+    return user_dir;
   File directory = getUserDirectory().getChildFile(kWavetableFolderName);
   if (!directory.exists())
     directory.createDirectory();

@@ -17,13 +17,18 @@ class NovaPitchSection : public SynthSection {
     void reset() override;
     void setAllValues(vital::control_map& controls) override;
     void buttonClicked(Button* clicked_button) override;
+    void sliderValueChanged(Slider* changed_slider) override;
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
 
   private:
     void updateHarmonyButton();
     void updateVocoderButton();
+    bool computePitchActive() const;
 
     std::unique_ptr<SynthSlider> snap_knob_;
     std::unique_ptr<SynthSlider> speed_knob_;
+    std::unique_ptr<SynthSlider> smooth_knob_;
+    std::unique_ptr<SynthSlider> humanize_knob_;
     std::unique_ptr<SynthSlider> formant_knob_;
     std::unique_ptr<SynthSlider> pitch_mix_knob_;
     std::unique_ptr<SynthSlider> double_knob_;
@@ -37,6 +42,8 @@ class NovaPitchSection : public SynthSection {
 
     int harmony_mode_index_;
     int vocoder_mode_index_;
+    bool pitch_active_ = false;
+    int sync_frame_div_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NovaPitchSection)
 };

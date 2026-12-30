@@ -24,6 +24,7 @@ namespace vital {
   EqualizerModule::EqualizerModule() :
       SynthModule(0, 1),
       low_mode_(nullptr), band_mode_(nullptr), high_mode_(nullptr),
+      last_low_mode_(-1), last_band_mode_(-1), last_high_mode_(-1),
       high_pass_(nullptr), low_shelf_(nullptr),
       notch_(nullptr), band_shelf_(nullptr),
       low_pass_(nullptr), high_shelf_(nullptr) {
@@ -111,6 +112,9 @@ namespace vital {
   }
 
   void EqualizerModule::hardReset() {
+    last_low_mode_ = -1;
+    last_band_mode_ = -1;
+    last_high_mode_ = -1;
     high_pass_->reset(constants::kFullMask);
     low_shelf_->reset(constants::kFullMask);
     band_shelf_->reset(constants::kFullMask);
@@ -123,6 +127,9 @@ namespace vital {
     SynthModule::enable(enable);
     process(1);
     if (enable) {
+      last_low_mode_ = -1;
+      last_band_mode_ = -1;
+      last_high_mode_ = -1;
       high_pass_->reset(constants::kFullMask);
       low_shelf_->reset(constants::kFullMask);
       band_shelf_->reset(constants::kFullMask);
@@ -133,6 +140,7 @@ namespace vital {
   }
 
   void EqualizerModule::setSampleRate(int sample_rate) {
+    SynthModule::setSampleRate(sample_rate);
     high_pass_->setSampleRate(sample_rate);
     low_shelf_->setSampleRate(sample_rate);
     band_shelf_->setSampleRate(sample_rate);
@@ -144,9 +152,26 @@ namespace vital {
   void EqualizerModule::processWithInput(const poly_float* audio_in, int num_samples) {
     SynthModule::process(num_samples);
 
-    Processor* low_processor = low_mode_->value() ? high_pass_ : low_shelf_;
-    Processor* band_processor = band_mode_->value() ? notch_ : band_shelf_;
-    Processor* high_processor = high_mode_->value() ? low_pass_ : high_shelf_;
+    int low_mode = low_mode_->value() ? 1 : 0;
+    int band_mode = band_mode_->value() ? 1 : 0;
+    int high_mode = high_mode_->value() ? 1 : 0;
+
+    Processor* low_processor = low_mode ? high_pass_ : low_shelf_;
+    Processor* band_processor = band_mode ? notch_ : band_shelf_;
+    Processor* high_processor = high_mode ? low_pass_ : high_shelf_;
+
+    if (low_mode != last_low_mode_) {
+      low_processor->reset(constants::kFullMask);
+      last_low_mode_ = low_mode;
+    }
+    if (band_mode != last_band_mode_) {
+      band_processor->reset(constants::kFullMask);
+      last_band_mode_ = band_mode;
+    }
+    if (high_mode != last_high_mode_) {
+      high_processor->reset(constants::kFullMask);
+      last_high_mode_ = high_mode;
+    }
 
     low_processor->processWithInput(audio_in, num_samples);
     band_processor->processWithInput(low_processor->output()->buffer, num_samples);

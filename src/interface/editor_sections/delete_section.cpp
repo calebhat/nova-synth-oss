@@ -18,6 +18,7 @@
 
 #include "skin.h"
 #include "fonts.h"
+#include "nova_type.h"
 
 DeleteSection::DeleteSection(const String& name) : Overlay(name), body_(Shaders::kRoundedRectangleFragment) {
   addOpenGlComponent(&body_);
@@ -81,7 +82,7 @@ void DeleteSection::resized() {
                           delete_rect.getWidth() - 2 * padding_x, text_height);
   preset_text_->setBounds(delete_rect.getX() + padding_x, delete_rect.getY() + padding_y + 30 * size_ratio_,
                           delete_rect.getWidth() - 2 * padding_x, text_height);
-  preset_text_->setText(file_.getFileNameWithoutExtension());
+  preset_text_->setText(NovaType::ascii(file_.getFileNameWithoutExtension()));
 
   Overlay::resized();
 }

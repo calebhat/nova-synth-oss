@@ -8,6 +8,9 @@
 #include "synth_gui_interface.h"
 #include "synth_slider.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
   const char* kHarmonyModeLabels[4] = { "3RD", "3+5", "OCT", "CHOIR" };
   const char* kHarmonyMenuLabels[4] = {
@@ -39,6 +42,16 @@ NovaPitchSection::NovaPitchSection(String name)
   addSlider(speed_knob_.get());
   speed_knob_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
   speed_knob_->setPopupPlacement(BubbleComponent::below);
+
+  smooth_knob_ = std::make_unique<SynthSlider>("nova_pitch_smooth");
+  addSlider(smooth_knob_.get());
+  smooth_knob_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+  smooth_knob_->setPopupPlacement(BubbleComponent::below);
+
+  humanize_knob_ = std::make_unique<SynthSlider>("nova_pitch_humanize");
+  addSlider(humanize_knob_.get());
+  humanize_knob_->setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+  humanize_knob_->setPopupPlacement(BubbleComponent::below);
 
   formant_knob_ = std::make_unique<SynthSlider>("nova_formant_shift");
   addSlider(formant_knob_.get());
@@ -110,26 +123,29 @@ void NovaPitchSection::paintBackground(Graphics& g) {
   paintContainer(g);
   paintHeadingText(g);
 
-  // Emerald vocal accent dot centered cleanly above reserved sideways title area
+  // Emerald vocal accent dot reflects real active state (muted slate when all controls are bypassed).
   float title_w = findValue(Skin::kTitleWidth);
   float dot_d = std::max(4.5f, 5.5f * size_ratio_);
-  g.setColour(Colour(0xff10f5b5));
+  g.setColour(pitch_active_ ? Colour(0xff10f5b5) : Colour(0xff5c6169));
   g.fillEllipse(title_w * 0.5f - dot_d * 0.5f, 6.5f * size_ratio_ - dot_d * 0.5f, dot_d, dot_d);
 
   paintKnobShadows(g);
   setLabelFont(g);
   drawLabelForComponent(g, "SNAP", snap_knob_.get());
   drawLabelForComponent(g, "SPEED", speed_knob_.get());
+  drawLabelForComponent(g, "SMOOTH", smooth_knob_.get());
+  drawLabelForComponent(g, "HUMAN", humanize_knob_.get());
   drawLabelForComponent(g, "FORMANT", formant_knob_.get());
   drawLabelForComponent(g, "MIX", pitch_mix_knob_.get());
   drawLabelForComponent(g, "DOUBLE", double_knob_.get());
   drawLabelForComponent(g, "HARMONY", harmony_knob_.get());
-  Rectangle<int> harm_col(harmony_mode_btn_->getX() - 4, vocoder_knob_->getY(),
-                          harmony_mode_btn_->getWidth() + 8, vocoder_knob_->getHeight());
+  int col_pad = std::max(1, static_cast<int>(std::round(4.0f * size_ratio_)));
+  Rectangle<int> harm_col(harmony_mode_btn_->getX() - col_pad, vocoder_knob_->getY(),
+                          harmony_mode_btn_->getWidth() + 2 * col_pad, vocoder_knob_->getHeight());
   drawLabel(g, "HARM MODE", harm_col);
   drawLabelForComponent(g, "VOCODER", vocoder_knob_.get());
-  Rectangle<int> voc_col(vocoder_mode_btn_->getX() - 4, vocoder_knob_->getY(),
-                         vocoder_mode_btn_->getWidth() + 8, vocoder_knob_->getHeight());
+  Rectangle<int> voc_col(vocoder_mode_btn_->getX() - col_pad, vocoder_knob_->getY(),
+                         vocoder_mode_btn_->getWidth() + 2 * col_pad, vocoder_knob_->getHeight());
   drawLabel(g, "VOC MODE", voc_col);
   drawLabelForComponent(g, "DE-ESS", deess_knob_.get());
   drawLabelForComponent(g, "MUD 240", mud_knob_.get());
@@ -140,52 +156,67 @@ void NovaPitchSection::paintBackground(Graphics& g) {
 
 void NovaPitchSection::resized() {
   setSkinValue(Skin::kKnobOffset, 0.0f);
-  for (SynthSlider* k : { snap_knob_.get(), speed_knob_.get(), formant_knob_.get(),
-                          pitch_mix_knob_.get(), double_knob_.get(), harmony_knob_.get(),
+  float r = size_ratio_;
+  for (SynthSlider* k : { snap_knob_.get(), speed_knob_.get(), smooth_knob_.get(), humanize_knob_.get(),
+                          formant_knob_.get(), pitch_mix_knob_.get(), double_knob_.get(), harmony_knob_.get(),
                           vocoder_knob_.get(), deess_knob_.get(), mud_knob_.get(),
                           fx_duck_knob_.get() }) {
     if (k)
-      k->setKnobSizeScale(0.82f);
+      k->setKnobSizeScale(0.80f);
   }
   int title_w = getTitleWidth();
   int widget_margin = findValue(Skin::kWidgetMargin);
   int area_x = title_w + widget_margin;
-  int area_w = std::max(240, getWidth() - area_x - widget_margin);
-  int label_h = std::max(14, static_cast<int>(findValue(Skin::kLabelBackgroundHeight)));
+  int area_w = std::max(1, getWidth() - area_x - widget_margin);
+  int label_h = std::max(8, static_cast<int>(findValue(Skin::kLabelBackgroundHeight)));
 
-  // Spacious 2-row grouped card (6 cells per row -> ~88px/cell even in Synth's FX rail):
-  //   Row 1 (Pitch & Stack):          SNAP | SPEED | FORMANT | MIX | DOUBLE | HARMONY
-  //   Row 2 (Modes, Vocoder & Dyn):   HARM MODE | VOCODER | VOC MODE | DE-ESS | MUD 240 | FX DUCK
-  int row_gap = std::max(4, static_cast<int>(std::round(4.0f * size_ratio_)));
-  int pad_y = std::max(4, static_cast<int>(std::round(4.0f * size_ratio_)));
-  int usable_h = std::max(96, getHeight() - 2 * pad_y - row_gap);
+  // Balanced 7 + 7 grouped card (zero cramped 8-knob row, scales cleanly down to 0.60x):
+  //   Row 1 (Pitch & Stack, 7):  SNAP | SPEED | SMOOTH | HUMAN | FORMANT | MIX | DOUBLE
+  //   Row 2 (Harm/Voc/Dyn, 7):   HARMONY | HARM MODE | VOCODER | VOC MODE | DE-ESS | MUD 240 | FX DUCK
+  int row_gap = std::max(2, static_cast<int>(std::round(4.0f * r)));
+  int pad_y = std::max(2, static_cast<int>(std::round(4.0f * r)));
+  int usable_h = std::max(2, getHeight() - 2 * pad_y - row_gap);
   int row_h = usable_h / 2;
   int row1_y = pad_y;
   int row2_y = pad_y + row_h + row_gap;
-  int cell_w = area_w / 6;
+  int cell_w = std::max(1, area_w / 7);
 
   snap_knob_->setBounds(area_x + 0 * cell_w, row1_y, cell_w, row_h);
   speed_knob_->setBounds(area_x + 1 * cell_w, row1_y, cell_w, row_h);
-  formant_knob_->setBounds(area_x + 2 * cell_w, row1_y, cell_w, row_h);
-  pitch_mix_knob_->setBounds(area_x + 3 * cell_w, row1_y, cell_w, row_h);
-  double_knob_->setBounds(area_x + 4 * cell_w, row1_y, cell_w, row_h);
-  harmony_knob_->setBounds(area_x + 5 * cell_w, row1_y, cell_w, row_h);
+  smooth_knob_->setBounds(area_x + 2 * cell_w, row1_y, cell_w, row_h);
+  humanize_knob_->setBounds(area_x + 3 * cell_w, row1_y, cell_w, row_h);
+  formant_knob_->setBounds(area_x + 4 * cell_w, row1_y, cell_w, row_h);
+  pitch_mix_knob_->setBounds(area_x + 5 * cell_w, row1_y, cell_w, row_h);
+  double_knob_->setBounds(area_x + 6 * cell_w, row1_y, area_w - 6 * cell_w, row_h);
 
-  int pill_w = std::max(54, cell_w - static_cast<int>(10 * size_ratio_));
-  int pill_h = std::max(20, static_cast<int>(23 * size_ratio_));
-  int pill_avail = std::max(pill_h, row_h - label_h - static_cast<int>(4 * size_ratio_));
-  int pill_y = row2_y + std::max(2, (pill_avail - pill_h) / 2);
+  int pill_w = std::max(18, cell_w - std::max(3, static_cast<int>(std::round(8.0f * r))));
+  int pill_h = std::clamp(static_cast<int>(std::round(23.0f * r)), 10, std::max(10, row_h - label_h));
+  int pill_avail = std::max(pill_h, row_h - label_h - std::max(1, static_cast<int>(std::round(3.0f * r))));
+  int pill_y = row2_y + std::max(0, (pill_avail - pill_h) / 2);
 
-  harmony_mode_btn_->setBounds(area_x + 0 * cell_w + (cell_w - pill_w) / 2, pill_y, pill_w, pill_h);
-  vocoder_knob_->setBounds(area_x + 1 * cell_w, row2_y, cell_w, row_h);
-  vocoder_mode_btn_->setBounds(area_x + 2 * cell_w + (cell_w - pill_w) / 2, pill_y, pill_w, pill_h);
-  deess_knob_->setBounds(area_x + 3 * cell_w, row2_y, cell_w, row_h);
-  mud_knob_->setBounds(area_x + 4 * cell_w, row2_y, cell_w, row_h);
-  fx_duck_knob_->setBounds(area_x + 5 * cell_w, row2_y, cell_w, row_h);
+  harmony_knob_->setBounds(area_x + 0 * cell_w, row2_y, cell_w, row_h);
+  harmony_mode_btn_->setBounds(area_x + 1 * cell_w + (cell_w - pill_w) / 2, pill_y, pill_w, pill_h);
+  vocoder_knob_->setBounds(area_x + 2 * cell_w, row2_y, cell_w, row_h);
+  vocoder_mode_btn_->setBounds(area_x + 3 * cell_w + (cell_w - pill_w) / 2, pill_y, pill_w, pill_h);
+  deess_knob_->setBounds(area_x + 4 * cell_w, row2_y, cell_w, row_h);
+  mud_knob_->setBounds(area_x + 5 * cell_w, row2_y, cell_w, row_h);
+  fx_duck_knob_->setBounds(area_x + 6 * cell_w, row2_y, area_w - 6 * cell_w, row_h);
 
   SynthSection::resized();
   updateHarmonyButton();
   updateVocoderButton();
+}
+
+bool NovaPitchSection::computePitchActive() const {
+  return (snap_knob_ && snap_knob_->getValue() > 0.01) ||
+         (smooth_knob_ && smooth_knob_->getValue() > 0.01) ||
+         (formant_knob_ && std::abs(formant_knob_->getValue()) > 0.05) ||
+         (double_knob_ && double_knob_->getValue() > 0.01) ||
+         (harmony_knob_ && harmony_knob_->getValue() > 0.01) ||
+         (vocoder_knob_ && vocoder_knob_->getValue() > 0.01) ||
+         (deess_knob_ && deess_knob_->getValue() > 0.05) ||
+         (mud_knob_ && mud_knob_->getValue() > 0.05) ||
+         (fx_duck_knob_ && fx_duck_knob_->getValue() > 0.01);
 }
 
 void NovaPitchSection::reset() {
@@ -198,8 +229,10 @@ void NovaPitchSection::reset() {
       vocoder_mode_index_ = std::clamp(static_cast<int>(std::lround(controls["nova_vocoder_mode"]->value())), 0, 3);
   }
   SynthSection::reset();
+  pitch_active_ = computePitchActive();
   updateHarmonyButton();
   updateVocoderButton();
+  repaintBackground();
 }
 
 void NovaPitchSection::setAllValues(vital::control_map& controls) {
@@ -208,8 +241,10 @@ void NovaPitchSection::setAllValues(vital::control_map& controls) {
     harmony_mode_index_ = std::clamp(static_cast<int>(std::lround(controls["nova_harmony_mode"]->value())), 0, 3);
   if (controls.count("nova_vocoder_mode"))
     vocoder_mode_index_ = std::clamp(static_cast<int>(std::lround(controls["nova_vocoder_mode"]->value())), 0, 3);
+  pitch_active_ = computePitchActive();
   updateHarmonyButton();
   updateVocoderButton();
+  repaintBackground();
 }
 
 void NovaPitchSection::updateHarmonyButton() {
@@ -217,6 +252,7 @@ void NovaPitchSection::updateHarmonyButton() {
   harmony_mode_btn_->setText(kHarmonyModeLabels[idx]);
   harmony_mode_btn_->setColour(Skin::kUiButton, Colour(0xff14302a));
   harmony_mode_btn_->setColour(Skin::kUiButtonText, Colour(0xff10f5b5));
+  harmony_mode_btn_->setToggleState(false, dontSendNotification);
   harmony_mode_btn_->getGlComponent()->setColors();
 }
 
@@ -225,6 +261,7 @@ void NovaPitchSection::updateVocoderButton() {
   vocoder_mode_btn_->setText(kVocoderModeLabels[idx]);
   vocoder_mode_btn_->setColour(Skin::kUiButton, Colour(0xff1d1838));
   vocoder_mode_btn_->setColour(Skin::kUiButtonText, Colour(0xffb58dff));
+  vocoder_mode_btn_->setToggleState(false, dontSendNotification);
   vocoder_mode_btn_->getGlComponent()->setColors();
 }
 
@@ -247,6 +284,7 @@ void NovaPitchSection::buttonClicked(Button* clicked_button) {
         synth->endChangeGesture("nova_harmony_mode");
       }
     });
+    harmony_mode_btn_->setToggleState(false, dontSendNotification);
     return;
   }
   if (clicked_button == vocoder_mode_btn_.get()) {
@@ -267,7 +305,55 @@ void NovaPitchSection::buttonClicked(Button* clicked_button) {
         synth->endChangeGesture("nova_vocoder_mode");
       }
     });
+    vocoder_mode_btn_->setToggleState(false, dontSendNotification);
     return;
   }
   SynthSection::buttonClicked(clicked_button);
+}
+
+void NovaPitchSection::sliderValueChanged(Slider* changed_slider) {
+  SynthSection::sliderValueChanged(changed_slider);
+  bool now_active = computePitchActive();
+  if (now_active != pitch_active_) {
+    pitch_active_ = now_active;
+    repaintBackground();
+  }
+}
+
+void NovaPitchSection::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) {
+  if ((++sync_frame_div_ & 3) == 0) {
+    SynthGuiInterface* gui = findParentComponentOfClass<SynthGuiInterface>();
+    SynthBase* synth = gui ? gui->getSynth() : nullptr;
+    if (synth) {
+      auto& ctrls = synth->getControls();
+      int new_harm = harmony_mode_index_;
+      int new_voc = vocoder_mode_index_;
+      if (ctrls.count("nova_harmony_mode"))
+        new_harm = std::clamp(static_cast<int>(std::lround(ctrls["nova_harmony_mode"]->value())), 0, 3);
+      if (ctrls.count("nova_vocoder_mode"))
+        new_voc = std::clamp(static_cast<int>(std::lround(ctrls["nova_vocoder_mode"]->value())), 0, 3);
+      bool now_active = computePitchActive();
+      if (new_harm != harmony_mode_index_ || new_voc != vocoder_mode_index_ || now_active != pitch_active_) {
+        Component::SafePointer<NovaPitchSection> safe(this);
+        MessageManager::callAsync([safe, new_harm, new_voc, now_active]() {
+          NovaPitchSection* p = safe.getComponent();
+          if (p == nullptr)
+            return;
+          if (new_harm != p->harmony_mode_index_) {
+            p->harmony_mode_index_ = new_harm;
+            p->updateHarmonyButton();
+          }
+          if (new_voc != p->vocoder_mode_index_) {
+            p->vocoder_mode_index_ = new_voc;
+            p->updateVocoderButton();
+          }
+          if (now_active != p->pitch_active_) {
+            p->pitch_active_ = now_active;
+            p->repaintBackground();
+          }
+        });
+      }
+    }
+  }
+  SynthSection::renderOpenGlComponents(open_gl, animate);
 }

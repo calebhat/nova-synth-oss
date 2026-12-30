@@ -65,8 +65,10 @@ namespace vital {
 
   void ReverbModule::enable(bool enable) {
     SynthModule::enable(enable);
+    if (enable && reverb_)
+      reverb_->ensureBuffersAllocated();
     process(1);
-    if (!enable)
+    if (!enable && reverb_)
       reverb_->hardReset();
   }
 
@@ -78,5 +80,10 @@ namespace vital {
   void ReverbModule::processWithInput(const poly_float* audio_in, int num_samples) {
     SynthModule::process(num_samples);
     reverb_->processWithInput(audio_in, num_samples);
+  }
+
+  void ReverbModule::setWetDuckGain(float gain) noexcept {
+    if (reverb_)
+      reverb_->setWetDuckGain(gain);
   }
 } // namespace vital

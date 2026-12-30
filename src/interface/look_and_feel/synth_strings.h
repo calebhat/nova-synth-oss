@@ -288,7 +288,7 @@ namespace strings {
     "Filter 1+2",
     "Effects",
     "Direct Out",
-    "Chours",
+    "Chorus",
     "Compressor",
     "Delay",
     "Distortion",

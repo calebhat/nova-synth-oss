@@ -30,16 +30,22 @@ namespace vital {
       virtual ~DistortionModule();
 
       virtual void init() override;
+      virtual void hardReset() override;
+      virtual void enable(bool enable) override;
       virtual void setSampleRate(int sample_rate) override;
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
       virtual Processor* clone() const override { return new DistortionModule(*this); }
 
     protected:
       Distortion* distortion_;
+      Value* distortion_type_;
       Value* filter_order_;
       DigitalSvf* filter_;
       Output* distortion_mix_;
       poly_float mix_;
+      poly_float prev_dry_;
+      bool prev_dry_primed_;
+      int last_filter_order_;
 
       JUCE_LEAK_DETECTOR(DistortionModule)
   };

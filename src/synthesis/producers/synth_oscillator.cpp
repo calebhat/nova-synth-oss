@@ -534,8 +534,7 @@ namespace vital {
       Processor(kNumInputs, kNumOutputs), random_generator_(-1.0f, 1.0f),
       transpose_quantize_(0), last_quantized_transpose_(0.0f), last_quantize_ratio_(1.0f),
       unison_(1), active_oscillators_(2), wavetable_(wavetable), wavetable_version_(wavetable->getVersion()),
-      first_mod_oscillator_(nullptr), second_mod_oscillator_(nullptr), sample_(nullptr),
-      fourier_frames1_(), fourier_frames2_() {
+      first_mod_oscillator_(nullptr), second_mod_oscillator_(nullptr), sample_(nullptr) {
     pan_amplitude_ = 0.0f;
     center_amplitude_ = 0.0f;
     detuned_amplitude_ = 0.0f;
@@ -566,6 +565,56 @@ namespace vital {
     voice_block_.phase_inc_buffer = phase_inc_buffer_->buffer;
     voice_block_.phase_buffer = phase_buffer_->buffer;
     RandomValues::instance();
+  }
+
+  SynthOscillator::SynthOscillator(const SynthOscillator& other) :
+      Processor(other),
+      pan_amplitude_(other.pan_amplitude_),
+      center_amplitude_(other.center_amplitude_),
+      detuned_amplitude_(other.detuned_amplitude_),
+      midi_note_(other.midi_note_),
+      distortion_phase_(other.distortion_phase_),
+      blend_stereo_multiply_(other.blend_stereo_multiply_),
+      blend_center_multiply_(other.blend_center_multiply_),
+      voice_block_(other.voice_block_),
+      random_generator_(other.random_generator_),
+      transpose_quantize_(other.transpose_quantize_),
+      last_quantized_transpose_(other.last_quantized_transpose_),
+      last_quantize_ratio_(other.last_quantize_ratio_),
+      unison_(other.unison_),
+      active_oscillators_(other.active_oscillators_),
+      wavetable_(other.wavetable_),
+      wavetable_version_(other.wavetable_version_),
+      first_mod_oscillator_(other.first_mod_oscillator_),
+      second_mod_oscillator_(other.second_mod_oscillator_),
+      sample_(other.sample_),
+      fourier_transform_(other.fourier_transform_),
+      phase_inc_buffer_(other.phase_inc_buffer_),
+      phase_buffer_(other.phase_buffer_) {
+    for (int i = 0; i < kNumPolyPhase; ++i) {
+      phases_[i] = other.phases_[i];
+      detunings_[i] = other.detunings_[i];
+      phase_inc_mults_[i] = other.phase_inc_mults_[i];
+      from_phase_inc_mults_[i] = other.from_phase_inc_mults_[i];
+      shepard_double_masks_[i] = other.shepard_double_masks_[i];
+      shepard_half_masks_[i] = other.shepard_half_masks_[i];
+      waiting_shepard_double_masks_[i] = other.waiting_shepard_double_masks_[i];
+      waiting_shepard_half_masks_[i] = other.waiting_shepard_half_masks_[i];
+      spectral_morph_values_[i] = other.spectral_morph_values_[i];
+      last_spectral_morph_values_[i] = other.last_spectral_morph_values_[i];
+      distortion_values_[i] = other.distortion_values_[i];
+      last_distortion_values_[i] = other.last_distortion_values_[i];
+    }
+    resetWavetableBuffers();
+  }
+
+  poly_float* SynthOscillator::getOrAllocFourierBuffer(int bank, int buffer_index) {
+    const int chunk = buffer_index / kFourierChunkSize;
+    const int sub = buffer_index % kFourierChunkSize;
+    auto& ptr = (bank == 0) ? fourier_chunks1_[chunk] : fourier_chunks2_[chunk];
+    if (!ptr)
+      ptr = std::make_unique<poly_float[][kSpectralBufferSize]>(kFourierChunkSize);
+    return ptr[sub];
   }
 
   void SynthOscillator::reset(poly_mask reset_mask, poly_int sample) {
@@ -775,10 +824,10 @@ namespace vital {
       int buffer_index = phase_update * poly_float::kSize + i;
       last_buffers_[buffer_index] = wave_buffers_[buffer_index];
 
-      poly_float* fourier_buffer = fourier_frames1_[buffer_index];
+      poly_float* fourier_buffer = getOrAllocFourierBuffer(0, buffer_index);
       mono_float* destination = ((mono_float*)fourier_buffer) + poly_float::kSize - 1;
       if (destination == wave_buffers_[buffer_index])
-        fourier_buffer = fourier_frames2_[buffer_index];
+        fourier_buffer = getOrAllocFourierBuffer(1, buffer_index);
 
       float shift = morph_amount[i];
       if (formant_shift)

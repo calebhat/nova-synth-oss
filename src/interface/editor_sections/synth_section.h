@@ -112,30 +112,45 @@ class LoadingWheel : public OpenGlQuad {
 class AppLogo : public OpenGlImageComponent {
   public:
     AppLogo(String name) : OpenGlImageComponent(std::move(name)) {
-      logo_letter_ = Paths::vitalV();
-      logo_ring_ = Paths::vitalRing();
+      logo_ring_.addEllipse(8.0f, 8.0f, 84.0f, 84.0f);
+      // Geometric "N" mark inside a sleek outer orbit ring (NOVA branding).
+      logo_letter_.startNewSubPath(30.0f, 70.0f);
+      logo_letter_.lineTo(30.0f, 30.0f);
+      logo_letter_.lineTo(70.0f, 70.0f);
+      logo_letter_.lineTo(70.0f, 30.0f);
     }
 
     void paint(Graphics& g) override {
-      const DropShadow shadow(findColour(Skin::kShadow, true), 10.0f, Point<int>(0, 0));
+      Rectangle<float> bounds = getLocalBounds().toFloat();
+      float side = std::min(bounds.getWidth(), bounds.getHeight());
+      if (side <= 4.0f)
+        return;
 
-      logo_letter_.applyTransform(logo_letter_.getTransformToScaleToFit(getLocalBounds().toFloat(), true));
-      logo_ring_.applyTransform(logo_ring_.getTransformToScaleToFit(getLocalBounds().toFloat(), true));
-
-      shadow.drawForPath(g, logo_letter_);
-      shadow.drawForPath(g, logo_ring_);
+      Rectangle<float> square(bounds.getCentreX() - side * 0.5f, bounds.getCentreY() - side * 0.5f, side, side);
+      float pad = side * 0.12f;
+      Rectangle<float> inner = square.reduced(pad);
 
       Colour letter_top_color = findColour(Skin::kWidgetSecondary1, true);
       Colour letter_bottom_color = findColour(Skin::kWidgetSecondary2, true);
       Colour ring_top_color = findColour(Skin::kWidgetPrimary1, true);
       Colour ring_bottom_color = findColour(Skin::kWidgetPrimary2, true);
-      ColourGradient letter_gradient(letter_top_color, 0.0f, 12.0f, letter_bottom_color, 0.0f, 96.0f, false);
-      ColourGradient ring_gradient(ring_top_color, 0.0f, 12.0f, ring_bottom_color, 0.0f, 96.0f, false);
-      g.setGradientFill(letter_gradient);
-      g.fillPath(logo_letter_);
+      ColourGradient ring_gradient(ring_top_color, inner.getX(), inner.getY(),
+                                   ring_bottom_color, inner.getX(), inner.getBottom(), false);
+      ColourGradient letter_gradient(letter_top_color, inner.getX(), inner.getY(),
+                                     letter_bottom_color, inner.getX(), inner.getBottom(), false);
 
+      Path ring_scaled = logo_ring_;
+      ring_scaled.applyTransform(ring_scaled.getTransformToScaleToFit(inner, true));
       g.setGradientFill(ring_gradient);
-      g.fillPath(logo_ring_);
+      g.strokePath(ring_scaled, PathStrokeType(std::max(1.5f, side * 0.065f),
+                                               PathStrokeType::curved, PathStrokeType::rounded));
+
+      Path n_scaled = logo_letter_;
+      Rectangle<float> n_box = inner.reduced(inner.getWidth() * 0.24f);
+      n_scaled.applyTransform(n_scaled.getTransformToScaleToFit(n_box, true));
+      g.setGradientFill(letter_gradient);
+      g.strokePath(n_scaled, PathStrokeType(std::max(1.8f, side * 0.085f),
+                                            PathStrokeType::mitered, PathStrokeType::rounded));
     }
 
   private:

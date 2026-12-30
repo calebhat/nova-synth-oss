@@ -30,7 +30,7 @@ namespace chip_atlas_detail {
     float y = area.getCentreY();
     float x0 = area.getX() + 1.0f;
     float x1 = area.getRight() - 1.0f;
-    float ah = 2.1f;
+    float ah = std::max(1.2f, area.getHeight() * 0.22f);
     Path p;
     p.startNewSubPath(x0, y);
     p.lineTo(x1, y);
@@ -194,7 +194,7 @@ void ModulationChipAtlas::updateChipSlot(int connection_idx,
   String clean_page = NovaType::ascii(String(offpage_tag));
 
   Font val_font = Fonts::instance()->monospace().withPointHeight(
-      std::clamp(lh * (narrow_mode ? 0.42f : 0.48f), 8.0f, 12.0f));
+      std::max(6.5f, lh * (narrow_mode ? 0.44f : 0.50f)));
   float raw_val_w = clean_depth.isNotEmpty() ? (val_font.getStringWidthFloat(clean_depth) + 3.0f * s) : 0.0f;
   bool can_draw_depth = clean_depth.isNotEmpty() && (!narrow_mode || !show_close_x) &&
                         ((right_limit - left_x) >= (raw_val_w + (narrow_mode ? 24.0f : 32.0f) * s));
@@ -212,7 +212,7 @@ void ModulationChipAtlas::updateChipSlot(int connection_idx,
 
   // Subtle off-page pill badge (e.g. [FX], [SYN], [VOX], [SET]) so cross-page targets are unmistakable!
   if (clean_page.isNotEmpty() && !narrow_mode && (right_limit - left_x) > 58.0f * s) {
-    Font pg_font = Fonts::instance()->proportional_regular().withPointHeight(std::clamp(lh * 0.40f, 7.5f, 10.5f));
+    Font pg_font = Fonts::instance()->proportional_regular().withPointHeight(std::max(6.0f, lh * 0.42f));
     float pg_w = std::clamp(pg_font.getStringWidthFloat(clean_page) + 7.0f * s, 16.0f * s, 28.0f * s);
     float pg_h = std::max(9.0f, lh - 6.0f * s);
     Rectangle<float> pg_rect(right_limit - pg_w, (lh - pg_h) * 0.5f, pg_w, pg_h);
@@ -227,7 +227,7 @@ void ModulationChipAtlas::updateChipSlot(int connection_idx,
   }
 
   Font label_font = Fonts::instance()->proportional_regular().withPointHeight(
-      std::clamp(lh * (narrow_mode ? 0.44f : 0.50f), 8.2f, 12.5f));
+      std::max(6.8f, lh * (narrow_mode ? 0.46f : 0.52f)));
   Rectangle<float> tag_rect(left_x, 0.0f, std::max(8.0f, right_limit - left_x), lh);
   g.saveState();
   g.reduceClipRegion(tag_rect.toNearestInt());

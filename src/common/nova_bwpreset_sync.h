@@ -26,7 +26,7 @@ class NovaBwpresetSync {
     };
 
     // Compile a .novasynth / .novasynthfx JSON patch directly into Bitwig Studio's
-    // ~/Bitwig Studio/Library/Presets/00-NOVA-Caleb/<category>/ library folder in-place on the same inode.
+    // ~/Bitwig Studio/Library/Presets/NOVA-User/<category>/ library folder in-place on the same inode.
     static SyncResult syncPatchToBitwigLibrary(const json& patch_data,
                                                const String& clean_display_name,
                                                const String& canonical_style,

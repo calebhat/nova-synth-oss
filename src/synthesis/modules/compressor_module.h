@@ -44,6 +44,7 @@ namespace vital {
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
       virtual void enable(bool enable) override;
       virtual void hardReset() override;
+      float getLastGrDb() const noexcept;
       virtual Processor* clone() const override { return new CompressorModule(*this); }
 
     protected:

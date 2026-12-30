@@ -17,10 +17,13 @@ class NovaStudioFxSection : public SynthSection {
     void reset() override;
     void setAllValues(vital::control_map& controls) override;
     void buttonClicked(Button* clicked_button) override;
+    void sliderValueChanged(Slider* changed_slider) override;
+    void renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate) override;
 
   private:
     void updateStutterButton();
     void updateMorphButton();
+    bool computeStudioActive() const;
 
     std::unique_ptr<SynthSlider> shimmer_knob_;
     std::unique_ptr<SynthSlider> granular_knob_;
@@ -33,9 +36,12 @@ class NovaStudioFxSection : public SynthSection {
     std::unique_ptr<SynthSlider> soft_clip_knob_;
 
     int stutter_mode_index_;
+    bool stutter_clean_ = false;
     int morph_source_index_;
     int morph_dir_index_;
     int morph_res_index_;
+    bool studio_active_ = false;
+    int sync_frame_div_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NovaStudioFxSection)
 };

@@ -40,6 +40,9 @@ namespace vital {
       Value* low_mode_;
       Value* band_mode_;
       Value* high_mode_;
+      int last_low_mode_;
+      int last_band_mode_;
+      int last_high_mode_;
 
       DigitalSvf* high_pass_;
       DigitalSvf* low_shelf_;

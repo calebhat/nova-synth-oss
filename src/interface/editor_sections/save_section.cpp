@@ -19,6 +19,7 @@
 #include "skin.h"
 #include "fonts.h"
 #include "load_save.h"
+#include "nova_type.h"
 #include "synth_gui_interface.h"
 #include "synth_strings.h"
 
@@ -509,7 +510,7 @@ void SaveSection::setOverwriteBounds() {
   styleActionButton(overwrite_button_.get(), kPrimaryAction);
   styleActionButton(cancel_button_.get(), kGhostAction);
 
-  String clean_pending = name_ ? LoadSave::stripStarPrefix(name_->getText()).trim() : String();
+  String clean_pending = name_ ? NovaType::ascii(LoadSave::stripStarPrefix(name_->getText())).trim() : String();
   if (clean_pending.isNotEmpty())
     overwrite_text_->setText(String("Overwrite '") + clean_pending + String("'?"));
   else
@@ -667,7 +668,8 @@ void SaveSection::setVisible(bool should_be_visible) {
 }
 
 void SaveSection::mouseUp(const MouseEvent &e) {
-  if (!getSaveRect().contains(e.getPosition()))
+  Rectangle<int> active_rect = overwrite_ ? getOverwriteRect() : getSaveRect();
+  if (!active_rect.contains(e.getPosition()))
     setVisible(false);
 }
 

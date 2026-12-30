@@ -33,6 +33,8 @@ namespace vital {
         kAttack,
         kRelease,
         kMix,
+        kStereoLink,
+        kSidechainHpf,
         kNumInputs
       };
 
@@ -54,6 +56,8 @@ namespace vital {
 
       force_inline poly_float getInputMeanSquared() { return input_mean_squared_; }
       force_inline poly_float getOutputMeanSquared() { return output_mean_squared_; }
+      float getLastGrDbFirst() const noexcept { return last_gr_db_first_; }
+      float getLastGrDbSecond() const noexcept { return last_gr_db_second_; }
 
     protected:
       poly_float computeMeanSquared(const poly_float* audio_in, int num_samples, poly_float mean_squared);
@@ -69,6 +73,10 @@ namespace vital {
       poly_float base_release_ms_;
 
       poly_float output_mult_;
+      poly_float sc_ic1_;
+      poly_float sc_ic2_;
+      float last_gr_db_first_;
+      float last_gr_db_second_;
 
       JUCE_LEAK_DETECTOR(Compressor)
   };
@@ -96,6 +104,8 @@ namespace vital {
         kRelease,
         kEnabledBands,
         kMix,
+        kStereoLink,
+        kSidechainHpf,
         kNumInputs
       };
 
@@ -127,6 +137,7 @@ namespace vital {
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
       void setSampleRate(int sample_rate) override;
       void reset(poly_mask reset_mask) override;
+      float getLastGrDb() const noexcept { return last_gr_db_; }
 
     protected:
       void packFilterOutput(LinkwitzRileyFilter* filter, int num_samples, poly_float* dest);
@@ -154,6 +165,7 @@ namespace vital {
 
       Compressor low_band_compressor_;
       Compressor band_high_compressor_;
+      float last_gr_db_;
 
       JUCE_LEAK_DETECTOR(MultibandCompressor)
   };

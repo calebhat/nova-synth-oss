@@ -29,6 +29,18 @@ namespace {
     for (Component *child : component->getChildren())
       setColorRecursively(child, color_id, color);
   }
+
+  void styleScaleButton(OpenGlToggleButton* button) {
+    button->setUiButton(false);
+    button->setColour(Skin::kUiButton, Colour(0xff2e333c));
+    button->setColour(Skin::kUiButtonHover, Colour(0xff3e4552));
+    button->setColour(Skin::kUiButtonPressed, Colour(0xff1e2228));
+    button->setColour(Skin::kUiButtonText, Colour(0xffe4e7eb));
+  }
+
+  String formatScaleLabel(float mult) {
+    return String(static_cast<int>(std::round(100.0f * mult))) + "%";
+  }
 }
 
 AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::kRoundedRectangleFragment) {
@@ -36,15 +48,22 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   logo_ = std::make_unique<AppLogo>("logo");
   addOpenGlComponent(logo_.get());
 
-  name_text_ = std::make_unique<PlainTextComponent>("plugin name", "NOVA SYNTH");
+#if NOVA_FX_PLUGIN
+  const String plugin_title = "NOVA SYNTH FX";
+#else
+  const String plugin_title = "NOVA SYNTH";
+#endif
+  name_text_ = std::make_unique<PlainTextComponent>("plugin name", plugin_title);
   addOpenGlComponent(name_text_.get());
   name_text_->setFontType(PlainTextComponent::kRegular);
-  name_text_->setTextSize(40.0f);
+  name_text_->setTextSize(32.0f);
+  name_text_->setJustification(Justification::centredLeft);
 
   version_text_ = std::make_unique<PlainTextComponent>("version", String("version  ") + ProjectInfo::versionString);
   addOpenGlComponent(version_text_.get());
   version_text_->setFontType(PlainTextComponent::kLight);
   version_text_->setTextSize(12.0f);
+  version_text_->setJustification(Justification::centredLeft);
 
   check_for_updates_text_ = std::make_unique<PlainTextComponent>("Check for updates", String("Check for updates"));
   addOpenGlComponent(check_for_updates_text_.get());
@@ -58,44 +77,44 @@ AboutSection::AboutSection(const String& name) : Overlay(name), body_(Shaders::k
   addAndMakeVisible(check_for_updates_.get());
   addOpenGlComponent(check_for_updates_->getGlComponent());
 
-  size_button_extra_small_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultExtraSmall) + "%");
-  size_button_extra_small_->setUiButton(false);
+  size_button_extra_small_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultExtraSmall));
+  styleScaleButton(size_button_extra_small_.get());
   addAndMakeVisible(size_button_extra_small_.get());
   addOpenGlComponent(size_button_extra_small_->getGlComponent());
   size_button_extra_small_->addListener(this);
 
-  size_button_small_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultSmall) + "%");
-  size_button_small_->setUiButton(false);
+  size_button_small_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultSmall));
+  styleScaleButton(size_button_small_.get());
   addAndMakeVisible(size_button_small_.get());
   addOpenGlComponent(size_button_small_->getGlComponent());
   size_button_small_->addListener(this);
 
-  size_button_normal_ = std::make_unique<OpenGlToggleButton>(String("100") + "%");
-  size_button_normal_->setUiButton(false);
+  size_button_normal_ = std::make_unique<OpenGlToggleButton>("100%");
+  styleScaleButton(size_button_normal_.get());
   addAndMakeVisible(size_button_normal_.get());
   addOpenGlComponent(size_button_normal_->getGlComponent());
   size_button_normal_->addListener(this);
 
-  size_button_large_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultLarge) + "%");
-  size_button_large_->setUiButton(false);
+  size_button_large_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultLarge));
+  styleScaleButton(size_button_large_.get());
   addAndMakeVisible(size_button_large_.get());
   addOpenGlComponent(size_button_large_->getGlComponent());
   size_button_large_->addListener(this);
 
-  size_button_double_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultDouble) + "%");
-  size_button_double_->setUiButton(false);
+  size_button_double_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultDouble));
+  styleScaleButton(size_button_double_.get());
   addAndMakeVisible(size_button_double_.get());
   addOpenGlComponent(size_button_double_->getGlComponent());
   size_button_double_->addListener(this);
 
-  size_button_triple_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultTriple) + "%");
-  size_button_triple_->setUiButton(false);
+  size_button_triple_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultTriple));
+  styleScaleButton(size_button_triple_.get());
   addAndMakeVisible(size_button_triple_.get());
   addOpenGlComponent(size_button_triple_->getGlComponent());
   size_button_triple_->addListener(this);
 
-  size_button_quadruple_ = std::make_unique<OpenGlToggleButton>(String(100 * kMultQuadruple) + "%");
-  size_button_quadruple_->setUiButton(false);
+  size_button_quadruple_ = std::make_unique<OpenGlToggleButton>(formatScaleLabel(kMultQuadruple));
+  styleScaleButton(size_button_quadruple_.get());
   addAndMakeVisible(size_button_quadruple_.get());
   addOpenGlComponent(size_button_quadruple_->getGlComponent());
   size_button_quadruple_->addListener(this);
@@ -105,9 +124,10 @@ AboutSection::~AboutSection() = default;
 
 void AboutSection::setLogoBounds() {
   Rectangle<int> info_rect = getInfoRect();
-  int left_buffer = kLeftLogoBuffer * size_ratio_;
-  logo_->setBounds(info_rect.getX() + left_buffer, info_rect.getY() + (kPaddingY + 12) * size_ratio_,
-                   kLogoWidth * size_ratio_, kLogoWidth * size_ratio_);
+  int left_buffer = static_cast<int>(std::round(kLeftLogoBuffer * size_ratio_));
+  int logo_size = static_cast<int>(std::round(kLogoWidth * size_ratio_));
+  int top_y = info_rect.getY() + static_cast<int>(std::round((kPaddingY + 22.0f) * size_ratio_));
+  logo_->setBounds(info_rect.getX() + left_buffer, top_y, logo_size, logo_size);
 }
 
 void AboutSection::resized() {
@@ -137,14 +157,19 @@ void AboutSection::resized() {
   if (isVisible())
     setLogoBounds();
 
-  int name_x = (kLogoWidth + kLeftLogoBuffer) * size_ratio_;
-  name_text_->setBounds(info_rect.getX() + name_x, info_rect.getY() + padding_y + 40 * size_ratio_,
-                        info_rect.getWidth() - name_x - kNameRightBuffer * size_ratio_, 40 * size_ratio_);
+  int name_gap = static_cast<int>(std::round(18.0f * size_ratio_));
+  int name_x = static_cast<int>(std::round((kLogoWidth + kLeftLogoBuffer) * size_ratio_)) + name_gap;
+  int name_right_pad = static_cast<int>(std::round(kNameRightBuffer * size_ratio_));
+  int name_w = std::max(80, info_rect.getWidth() - name_x - name_right_pad);
+  int name_y = info_rect.getY() + padding_y + static_cast<int>(std::round(26.0f * size_ratio_));
+  int name_h = static_cast<int>(std::round(40.0f * size_ratio_));
+  name_text_->setBounds(info_rect.getX() + name_x, name_y, name_w, name_h);
 
-  version_text_->setBounds(info_rect.getX() + name_x, info_rect.getY() + padding_y + 76 * size_ratio_,
-                           info_rect.getWidth() - name_x - kNameRightBuffer * size_ratio_, 32 * size_ratio_);
+  int version_y = name_y + name_h + static_cast<int>(std::round(6.0f * size_ratio_));
+  int version_h = static_cast<int>(std::round(22.0f * size_ratio_));
+  version_text_->setBounds(info_rect.getX() + name_x, version_y, name_w, version_h);
 
-  int size_padding = 5 * size_ratio_;
+  int size_padding = std::max(2, static_cast<int>(std::round(5.0f * size_ratio_)));
   int size_start_x = info_rect.getX() + padding_x;
   int size_end_x = info_rect.getRight() - padding_x + size_padding;
   std::vector<OpenGlToggleButton*> size_buttons = {
@@ -159,20 +184,25 @@ void AboutSection::resized() {
 
   float size_width = (size_end_x - size_start_x) * 1.0f / size_buttons.size() - size_padding;
 
-  int check_updates_height = button_height * 0.6f;
+  int check_updates_height = std::max(12, static_cast<int>(std::round(button_height * 0.6f)));
   check_for_updates_->setBounds(info_rect.getX() + padding_x,
-                                info_rect.getY() + padding_y + 145.0f * size_ratio_,
+                                info_rect.getY() + padding_y + static_cast<int>(std::round(145.0f * size_ratio_)),
                                 check_updates_height, check_updates_height);
-  int check_for_updates_width = 3 * size_width + 2 * size_padding;
-  check_for_updates_text_->setBounds(check_for_updates_->getRight() + size_padding, check_for_updates_->getY(),
+  int check_text_x = check_for_updates_->getRight() + size_padding;
+  int check_for_updates_width = std::max(40, info_rect.getRight() - padding_x - check_text_x);
+  check_for_updates_text_->setBounds(check_text_x, check_for_updates_->getY(),
                                      check_for_updates_width, check_updates_height);
 
   int size_y = check_for_updates_->getBottom() + padding_y;
+  float scale_btn_font = std::max(8.5f, 12.0f * size_ratio_);
 
   int index = 0;
   for (OpenGlToggleButton* size_button : size_buttons) {
-    int start_x = std::round(size_start_x + index * (size_width + size_padding));
-    size_button->setBounds(start_x, size_y, size_width, button_height);
+    styleScaleButton(size_button);
+    int start_x = static_cast<int>(std::round(size_start_x + index * (size_width + size_padding)));
+    size_button->setBounds(start_x, size_y, static_cast<int>(std::round(size_width)), button_height);
+    size_button->getGlComponent()->text().setTextSize(scale_btn_font);
+    size_button->getGlComponent()->setColors();
     index++;
   }
 
@@ -198,9 +228,22 @@ void AboutSection::resized() {
     setColorRecursively(device_selector_.get(), ComboBox::outlineColourId, Colours::transparentBlack);
   }
 
-  name_text_->setTextSize(40.0f * size_ratio_);
+  float max_title_size = 34.0f * size_ratio_;
+#if NOVA_FX_PLUGIN
+  max_title_size = 30.0f * size_ratio_;
+#endif
+  Font title_probe = Fonts::instance()->proportional_regular().withPointHeight(max_title_size);
+  float title_w = title_probe.getStringWidthFloat(name_text_->getText());
+  float title_budget = std::max(40.0f, static_cast<float>(name_w) - 4.0f);
+  float fitted_title_size = (title_w > title_budget && title_w > 1.0f)
+                                ? (max_title_size * title_budget / title_w)
+                                : max_title_size;
+  name_text_->setTextSize(fitted_title_size);
+  name_text_->redrawImage(true);
   version_text_->setTextSize(12.0f * size_ratio_);
+  version_text_->redrawImage(true);
   check_for_updates_text_->setTextSize(14.0f * size_ratio_);
+  check_for_updates_text_->redrawImage(true);
 
   Overlay::resized();
 }
@@ -247,7 +290,7 @@ Rectangle<int> AboutSection::getInfoRect() {
     info_height += device_selector_->getBounds().getHeight();
 
   int x = (getWidth() - info_width) / 2;
-  int y = (getHeight() - info_width) / 2;
+  int y = (getHeight() - info_height) / 2;
   return Rectangle<int>(x, y, info_width, info_height);
 }
 

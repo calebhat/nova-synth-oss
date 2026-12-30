@@ -71,7 +71,7 @@ namespace filter_picker_detail {
     { "DIRTY",     "Driven Nonlinear", 5 },
     { "LADDER",    "Fat 4-Pole",       5 },
     { "DIGITAL",   "Clean SVF",        5 },
-    { "SPECIALTY", "Diode / Vowel / Ph", 6 },
+    { "SPECIALTY", "Diode / Vowel / Phaser", 6 },
     { "COMB",      "Comb & Flanger",   6 },
   };
 
@@ -108,7 +108,16 @@ namespace filter_picker_detail {
   inline std::string formatBarValue(SynthSlider* slider) {
     if (slider == nullptr)
       return "--";
-    return NovaType::ascii(slider->getTextFromValue(slider->getValue())).toStdString();
+    String text = NovaType::ascii(slider->getTextFromValue(slider->getValue())).trim();
+    int colon = text.indexOf(": ");
+    if (colon > 0 && colon + 2 < text.length())
+      text = text.substring(colon + 2).trim();
+    text = text.replace(" semitones", " st");
+    text = text.replace(" semitone", " st");
+    text = text.replace(" cents", " ct");
+    text = text.replace(" cent", " ct");
+    text = text.replace(" secs", " s");
+    return text.toStdString();
   }
 
 } // namespace filter_picker_detail
@@ -370,7 +379,7 @@ void FilterPickerModal::layoutModal() {
   float row_gap = std::round(7.0f * ratio);
   float col_gap = std::round(7.0f * ratio);
   float row_h = (grid_h - row_gap * (kNumRows - 1)) / static_cast<float>(kNumRows);
-  float label_w = std::round(126.0f * ratio);
+  float label_w = std::round(142.0f * ratio);
   float cards_x = content_x + label_w + std::round(8.0f * ratio);
   float cards_w = content_w - label_w - std::round(8.0f * ratio);
 
@@ -938,8 +947,11 @@ void FilterPickerModal::rebuildCanvas() {
                    " : " + filter_picker_detail::shortCardName(committed_model_, committed_style_);
   }
   float status_x = power_bounds_.getRight() + std::round(14.0f * ratio);
-  float status_w = std::min(std::round(340.0f * ratio),
-                            std::max(120.0f, close_bounds_.getX() - status_x - std::round(240.0f * ratio)));
+  float hint_reserve = std::round(240.0f * ratio);
+  float status_max_with_hint = close_bounds_.getX() - status_x - hint_reserve;
+  float status_w = (status_max_with_hint >= std::round(120.0f * ratio))
+                       ? std::min(std::round(340.0f * ratio), status_max_with_hint)
+                       : std::max(60.0f * ratio, close_bounds_.getX() - status_x - std::round(12.0f * ratio));
   Font status_font = Fonts::instance()->proportional_regular().withPointHeight(std::round(11.0f * ratio));
   g.setFont(status_font);
   g.setColour(previewing ? amber : cyan);
@@ -949,12 +961,12 @@ void FilterPickerModal::rebuildCanvas() {
 
   // Right hint
   float hint_right = close_bounds_.getX() - std::round(12.0f * ratio);
-  float hint_w = std::max(0.0f, hint_right - (status_x + status_w + 8.0f));
-  if (hint_w > 100.0f) {
+  float hint_w = std::max(0.0f, hint_right - (status_x + status_w + std::round(8.0f * ratio)));
+  if (hint_w > std::round(100.0f * ratio)) {
     g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::round(10.0f * ratio)));
     g.setColour(text_dim);
     g.drawText("Hover to audition  |  Click to apply  |  Space: Play/Pause",
-               Rectangle<float>(status_x + status_w + 8.0f, hdr_y, hint_w, hdr_h),
+               Rectangle<float>(status_x + status_w + std::round(8.0f * ratio), hdr_y, hint_w, hdr_h),
                Justification::centredRight, true);
   }
 
@@ -987,15 +999,24 @@ void FilterPickerModal::rebuildCanvas() {
     float ty = bar.bounds.getY() + std::round(5.0f * ratio);
     float tw = bar.track_bounds.getWidth();
     float th = std::round(16.0f * ratio);
-    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::round(9.8f * ratio)));
-    g.setColour(is_res ? amber.withAlpha(0.95f) : text_dim);
-    g.drawText(bar.label, Rectangle<float>(tx, ty, tw * 0.52f, th), Justification::centredLeft, false);
+    Font label_font = Fonts::instance()->proportional_regular().withPointHeight(std::round(9.8f * ratio));
+    Font val_font = Fonts::instance()->monospace().withPointHeight(std::round(10.5f * ratio));
+    String bar_val = NovaType::ascii(String(filter_picker_detail::formatBarValue(bar.slider)));
+    float label_need = label_font.getStringWidthFloat(String(bar.label)) + std::round(8.0f * ratio);
+    float val_gap = std::round(6.0f * ratio);
+    float label_draw_w = std::min(tw * 0.48f, label_need);
+    float val_x = tx + label_draw_w + val_gap;
+    float val_draw_w = std::max(24.0f * ratio, tx + tw - val_x);
 
-    g.setFont(Fonts::instance()->monospace().withPointHeight(std::round(10.5f * ratio)));
+    g.setFont(label_font);
+    g.setColour(is_res ? amber.withAlpha(0.95f) : text_dim);
+    g.drawText(bar.label, Rectangle<float>(tx, ty, label_draw_w, th), Justification::centredLeft, true);
+
+    g.setFont(val_font);
     g.setColour(text_hi);
-    g.drawText(filter_picker_detail::formatBarValue(bar.slider),
-               Rectangle<float>(tx + tw * 0.45f, ty, tw * 0.55f, th),
-               Justification::centredRight, false);
+    g.drawText(bar_val,
+               Rectangle<float>(val_x, ty, val_draw_w, th),
+               Justification::centredRight, true);
 
     Rectangle<float> tr = bar.track_bounds;
     g.setColour(Colour(0x20ffffff));
@@ -1040,11 +1061,16 @@ void FilterPickerModal::rebuildCanvas() {
                                 lb.getWidth() - 2.0f * pad, std::round(15.0f * ratio)),
                Justification::centredLeft, true);
 
-    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::round(9.0f * ratio)));
+    Font row_tag_font = Fonts::instance()->proportional_regular().withPointHeight(std::round(9.5f * ratio));
+    float row_tag_w = row_tag_font.getStringWidthFloat(filter_picker_detail::kRows[r].tag);
+    float row_tag_budget = lb.getWidth() - 2.0f * pad;
+    if (row_tag_w > row_tag_budget && row_tag_w > 1.0f)
+      row_tag_font = row_tag_font.withPointHeight(std::max(6.5f * ratio, std::round(9.5f * ratio) * (row_tag_budget / row_tag_w)));
+    g.setFont(row_tag_font);
     g.setColour(text_dim);
     g.drawText(filter_picker_detail::kRows[r].tag,
                Rectangle<float>(lb.getX() + pad, lb.getCentreY() + std::round(1.0f * ratio),
-                                lb.getWidth() - 2.0f * pad, std::round(13.0f * ratio)),
+                                row_tag_budget, std::round(13.0f * ratio)),
                Justification::centredLeft, true);
   }
 

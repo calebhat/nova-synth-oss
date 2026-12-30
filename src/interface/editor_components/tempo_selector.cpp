@@ -71,11 +71,8 @@ void TempoSelector::mouseDown(const MouseEvent& e) {
       });
 }
 
-void TempoSelector::mouseUp(const MouseEvent& e) {
-  if (e.mods.isPopupMenu()) {
-    SynthSlider::mouseDown(e);
-    return;
-  }
+void TempoSelector::mouseUp(const MouseEvent&) {
+  // Popup menus and clicks are handled in mouseDown(); avoid double-triggering.
 }
 
 void TempoSelector::valueChanged() {

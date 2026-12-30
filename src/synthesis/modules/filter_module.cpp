@@ -152,6 +152,7 @@ namespace vital {
     dirty_filter_->enable(false);
     formant_filter_->enable(false);
     ladder_filter_->enable(false);
+    phaser_filter_->enable(false);
     sallen_key_filter_->enable(false);
 
     addProcessor(current_keytrack);
@@ -160,6 +161,8 @@ namespace vital {
   }
 
   void FilterModule::hardReset() {
+    mix_ = 0.0f;
+    last_model_ = -1;
     comb_filter_->hardReset();
     digital_svf_->hardReset();
     diode_filter_->hardReset();
@@ -178,7 +181,8 @@ namespace vital {
   }
 
   force_inline void FilterModule::setModel(int new_model) {
-    comb_filter_->enable(new_model == constants::kComb);
+    const bool allow_comb = (!disable_comb_ && new_model == constants::kComb);
+    comb_filter_->enable(allow_comb);
     digital_svf_->enable(new_model == constants::kDigital);
     diode_filter_->enable(new_model == constants::kDiode);
     dirty_filter_->enable(new_model == constants::kDirty);

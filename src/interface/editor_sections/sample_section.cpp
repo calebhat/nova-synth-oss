@@ -283,8 +283,9 @@ void SampleSection::paintBackground(Graphics& g) {
     String sl_badge = "SL " + String(sel_idx + 1).paddedLeft('0', 2) + " (" + midiRootLabel(sel_midi) + ")";
     g.setColour(findColour(Skin::kBodyText, true));
     g.setFont(NovaType::paramLabel(10.0f * size_ratio_));
-    g.drawText(sl_badge, static_cast<int>(left_insp.getX() + 6 * size_ratio_), insp_y,
-               static_cast<int>(66 * size_ratio_), insp_h, Justification::centredLeft, false);
+    g.drawFittedText(sl_badge, static_cast<int>(left_insp.getX() + 5 * size_ratio_), insp_y,
+                     std::max(24, static_cast<int>(76 * size_ratio_)), insp_h,
+                     Justification::centredLeft, 1, 0.72f);
 
     // Right Global Sample controls in bottom bar
     paintKnobShadows(g);
@@ -382,19 +383,19 @@ void SampleSection::resized() {
   if (drawer_expanded_) {
     // 1. Top 34px Quick Sampler Command Bar
     int content_x = title_width + widget_margin;
-    int content_w = std::max(120, getWidth() - content_x - widget_margin);
-    int top_h = std::max(24, static_cast<int>(std::round(26.0f * size_ratio_)));
-    int top_y = widget_margin + static_cast<int>(std::round(4.0f * size_ratio_));
+    int content_w = std::max(40, getWidth() - content_x - widget_margin);
+    int top_h = std::max(14, static_cast<int>(std::round(26.0f * size_ratio_)));
+    int top_y = widget_margin + static_cast<int>(std::round(12.0f * size_ratio_));
 
-    int exp_w = static_cast<int>(64 * size_ratio_);
+    int exp_w = static_cast<int>(62 * size_ratio_);
     int zrst_w = static_cast<int>(28 * size_ratio_);
     int zbtn_w = static_cast<int>(20 * size_ratio_);
-    int klock_w = static_cast<int>(92 * size_ratio_);
-    int snap_w = static_cast<int>(42 * size_ratio_);
-    int sens_w = static_cast<int>(46 * size_ratio_);
-    int root_w = static_cast<int>(44 * size_ratio_);
-    int cnt_w = static_cast<int>(48 * size_ratio_);
-    int chop_w = static_cast<int>(58 * size_ratio_);
+    int klock_w = static_cast<int>(84 * size_ratio_);
+    int snap_w = static_cast<int>(40 * size_ratio_);
+    int sens_w = static_cast<int>(44 * size_ratio_);
+    int root_w = static_cast<int>(42 * size_ratio_);
+    int cnt_w = static_cast<int>(44 * size_ratio_);
+    int chop_w = static_cast<int>(54 * size_ratio_);
 
     int rx = content_x + content_w;
     rx -= exp_w;
@@ -410,8 +411,8 @@ void SampleSection::resized() {
     rx -= (snap_w + gap);
     snap_btn_->setBounds(rx, top_y, snap_w, top_h);
     rx -= (sens_w + gap);
-    transient_sens_->setBounds(rx, top_y + static_cast<int>(4 * size_ratio_), sens_w,
-                               std::max(16, top_h - static_cast<int>(4 * size_ratio_)));
+    transient_sens_->setBounds(rx, top_y + static_cast<int>(2 * size_ratio_), sens_w,
+                               std::max(10, top_h - static_cast<int>(2 * size_ratio_)));
     transient_sens_->redoImage();
     rx -= (root_w + gap);
     root_note_btn_->setBounds(rx, top_y, root_w, top_h);
@@ -420,39 +421,40 @@ void SampleSection::resized() {
     rx -= (chop_w + gap);
     chop_mode_btn_->setBounds(rx, top_y, chop_w, top_h);
 
-    int sel_w = std::max(72, rx - content_x - gap * 2);
+    int sel_w = std::max(28, rx - content_x - gap * 2);
     preset_selector_->setBounds(content_x, top_y, sel_w, top_h);
 
     // 2. Center Full-Width Waveform + Key Ribbon + Minimap Well
-    int bottom_h = std::max(54, static_cast<int>(std::round(60.0f * size_ratio_)));
+    int bottom_h = std::max(28, static_cast<int>(std::round(60.0f * size_ratio_)));
     int viewer_y = top_y + top_h + widget_margin;
-    int viewer_h = std::max(80, getHeight() - viewer_y - bottom_h - 2 * widget_margin);
+    int viewer_h = std::max(24, getHeight() - viewer_y - bottom_h - 2 * widget_margin);
     sample_viewer_->setBounds(content_x, viewer_y, content_w, viewer_h);
 
-    // 3. Bottom 60px Selected Slice & Global Voice Inspector
+    // 3. Bottom 60px Selected Slice & Global Voice Inspector (strictly contained inside left_w!)
     int insp_y = viewer_y + viewer_h + widget_margin;
-    int left_w = static_cast<int>(content_w * 0.50f) - gap;
-    int pill_h = std::max(20, static_cast<int>(std::round(24.0f * size_ratio_)));
+    int left_w = std::max(40, static_cast<int>(content_w * 0.50f) - gap);
+    int left_end = content_x + left_w - gap;
+    int pill_h = std::max(12, static_cast<int>(std::round(24.0f * size_ratio_)));
     int ctrl_y = insp_y + (bottom_h - pill_h) / 2 + static_cast<int>(4 * size_ratio_);
 
-    int lx = content_x + static_cast<int>(70 * size_ratio_);
-    int scrub_w = static_cast<int>(54 * size_ratio_);
+    int lx = content_x + static_cast<int>(82 * size_ratio_);
+    int rem_w = std::max(20, left_end - lx);
+    int scrub_w = std::min(static_cast<int>(50 * size_ratio_), rem_w / 4);
     slice_pitch_->setBounds(lx, ctrl_y, scrub_w, pill_h);
     slice_pitch_->redoImage();
-    lx += scrub_w + gap * 2;
+    lx += scrub_w + gap;
     slice_gain_->setBounds(lx, ctrl_y, scrub_w, pill_h);
     slice_gain_->redoImage();
-    lx += scrub_w + gap * 2;
+    lx += scrub_w + gap;
 
-    int rev_w = static_cast<int>(36 * size_ratio_);
-    int del_w = static_cast<int>(36 * size_ratio_);
-    int rms_w = std::max(54, content_x + left_w - (lx + rev_w + del_w + 3 * gap));
-    slice_rev_btn_->setBounds(lx, ctrl_y - static_cast<int>(2 * size_ratio_), rev_w, pill_h);
+    int rev_w = std::min(static_cast<int>(34 * size_ratio_), std::max(12, (left_end - lx - 2 * gap) / 3));
+    int del_w = rev_w;
+    slice_rev_btn_->setBounds(lx, ctrl_y - static_cast<int>(1 * size_ratio_), rev_w, pill_h);
     lx += rev_w + gap;
-    slice_del_btn_->setBounds(lx, ctrl_y - static_cast<int>(2 * size_ratio_), del_w, pill_h);
+    slice_del_btn_->setBounds(lx, ctrl_y - static_cast<int>(1 * size_ratio_), del_w, pill_h);
     lx += del_w + gap;
-    rms_match_btn_->setBounds(lx, ctrl_y - static_cast<int>(2 * size_ratio_),
-                              std::min(static_cast<int>(74 * size_ratio_), rms_w), pill_h);
+    int rms_w = std::max(12, left_end - lx);
+    rms_match_btn_->setBounds(lx, ctrl_y - static_cast<int>(1 * size_ratio_), rms_w, pill_h);
 
     // Right half: Global PITCH/TUNE, LEVEL/PAN, DESTINATION, and 4 icons
     int right_x = content_x + left_w + 2 * gap;
@@ -516,29 +518,35 @@ void SampleSection::resized() {
 
   placeKnobsInArea(Rectangle<int>(section2_x, 0, level_pan_width, getHeight()), { level_.get(), pan_.get() });
 
-  int exp_w = static_cast<int>(52 * size_ratio_);
-  int chop_w = static_cast<int>(54 * size_ratio_);
+  int exp_w = static_cast<int>(54 * size_ratio_);
+  int chop_w = static_cast<int>(58 * size_ratio_);
   int snap_w = static_cast<int>(36 * size_ratio_);
-  int zbtn_w = static_cast<int>(18 * size_ratio_);
-  int zrst_w = static_cast<int>(24 * size_ratio_);
+  bool show_zoom_btns = (sample_width >= static_cast<int>(300 * size_ratio_));
+  int zbtn_w = show_zoom_btns ? static_cast<int>(18 * size_ratio_) : 0;
+  int zrst_w = show_zoom_btns ? static_cast<int>(24 * size_ratio_) : 0;
   int header_h = std::max(static_cast<int>(std::round(22.0f * size_ratio_)), title_width - widget_margin);
   int pill_h = std::max(static_cast<int>(std::round(20.0f * size_ratio_)),
                         header_h - static_cast<int>(std::round(2.0f * size_ratio_)));
   int pill_y = std::max(2, (title_width - pill_h) / 2);
   int viewer_y = std::max(title_width, pill_y + pill_h + 2);
-  int right_controls_w = exp_w + chop_w + snap_w + zbtn_w + zbtn_w + zrst_w + 6 * gap;
+  int right_controls_w = exp_w + chop_w + snap_w + (show_zoom_btns ? (2 * zbtn_w + zrst_w + 3 * gap) : 0) + 3 * gap;
 
-  sample_viewer_->setBounds(sample_x, viewer_y, sample_width, std::max(24, getHeight() - viewer_y - widget_margin / 2));
-  preset_selector_->setBounds(sample_x, pill_y, std::max(44, sample_width - right_controls_w), pill_h);
+  sample_viewer_->setBounds(sample_x, viewer_y, sample_width, std::max(14, getHeight() - viewer_y - widget_margin / 2));
+  preset_selector_->setBounds(sample_x, pill_y, std::max(28, sample_width - right_controls_w), pill_h);
 
   int cx = sample_x + sample_width - exp_w;
   expand_btn_->setBounds(cx, pill_y, exp_w, pill_h);
-  cx -= (zrst_w + gap);
-  zoom_reset_btn_->setBounds(cx, pill_y, zrst_w, pill_h);
-  cx -= (zbtn_w + gap);
-  zoom_in_btn_->setBounds(cx, pill_y, zbtn_w, pill_h);
-  cx -= (zbtn_w + gap);
-  zoom_out_btn_->setBounds(cx, pill_y, zbtn_w, pill_h);
+  zoom_reset_btn_->setVisible(show_zoom_btns);
+  zoom_in_btn_->setVisible(show_zoom_btns);
+  zoom_out_btn_->setVisible(show_zoom_btns);
+  if (show_zoom_btns) {
+    cx -= (zrst_w + gap);
+    zoom_reset_btn_->setBounds(cx, pill_y, zrst_w, pill_h);
+    cx -= (zbtn_w + gap);
+    zoom_in_btn_->setBounds(cx, pill_y, zbtn_w, pill_h);
+    cx -= (zbtn_w + gap);
+    zoom_out_btn_->setBounds(cx, pill_y, zbtn_w, pill_h);
+  }
   cx -= (snap_w + gap);
   snap_btn_->setBounds(cx, pill_y, snap_w, pill_h);
   cx -= (chop_w + gap);

@@ -116,14 +116,16 @@ class EqualizerResponse : public OpenGlLineRenderer, SynthSlider::SliderListener
           if (text_.isEmpty())
             return;
           Rectangle<float> b = getLocalBounds().toFloat().reduced(1.0f);
+          float corner = std::min(5.0f, b.getHeight() * 0.25f);
+          float stroke = std::clamp(b.getHeight() * 0.055f, 0.7f, 1.3f);
           g.setColour(Colour(0xe60c131d));
-          g.fillRoundedRectangle(b, 5.0f);
+          g.fillRoundedRectangle(b, corner);
           g.setColour(Colour(0xc800e5ff));
-          g.drawRoundedRectangle(b, 5.0f, 1.2f);
+          g.drawRoundedRectangle(b, corner, stroke);
           g.setColour(Colour(0xfff1f5f9));
-          float font_h = std::max(11.0f, b.getHeight() * 0.62f);
+          float font_h = std::clamp(b.getHeight() * 0.58f, 6.5f, 18.0f);
           g.setFont(Fonts::instance()->proportional_regular().withPointHeight(font_h));
-          g.drawText(text_, b.toNearestInt(), Justification::centred, false);
+          g.drawFittedText(text_, b.reduced(2.0f, 0.0f).toNearestInt(), Justification::centred, 1, 0.72f);
         }
 
       private:

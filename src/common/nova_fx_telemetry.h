@@ -12,6 +12,8 @@ namespace vital {
   struct alignas(64) NovaFxTelemetry {
     std::atomic<float> pitch_detected_midi{0.0f};      // 0 = unvoiced, else 36..96
     std::atomic<float> pitch_error_cents{0.0f};        // -50..+50 ct post-snap delta
+    std::atomic<float> pitch_target_midi{0.0f};        // 0 = unvoiced, else locked target MIDI note
+    std::atomic<float> pitch_raw_error_cents{0.0f};    // -100..+100 ct raw incoming error vs target
     std::atomic<float> deess_gr_db{0.0f};              // 0..8 dB attenuation @ 6.5 kHz
     std::atomic<float> mud_gr_db{0.0f};                // 0..6 dB attenuation @ 240 Hz
     std::atomic<float> expander_gr_db{0.0f};           // 0..18 dB pre-FX soft noise expander GR
@@ -30,10 +32,13 @@ namespace vital {
     std::atomic<uint32_t> vocoder_midi_held{0u};       // count of held MIDI notes (held_notes_lo_/hi_)
     std::atomic<uint32_t> vocoder_mode{0u};            // 0=CHRD, 1=TKBX, 2=SAW5, 3=WHSP
     std::atomic<float> vocoder_mix{0.0f};              // 0..1 active vocoder wet mix
+    std::atomic<float> comp_gr_db{0.0f};               // 0..36 dB compressor gain reduction
 
     void reset() noexcept {
       pitch_detected_midi.store(0.0f, std::memory_order_relaxed);
       pitch_error_cents.store(0.0f, std::memory_order_relaxed);
+      pitch_target_midi.store(0.0f, std::memory_order_relaxed);
+      pitch_raw_error_cents.store(0.0f, std::memory_order_relaxed);
       deess_gr_db.store(0.0f, std::memory_order_relaxed);
       mud_gr_db.store(0.0f, std::memory_order_relaxed);
       expander_gr_db.store(0.0f, std::memory_order_relaxed);
@@ -52,6 +57,7 @@ namespace vital {
       vocoder_midi_held.store(0u, std::memory_order_relaxed);
       vocoder_mode.store(0u, std::memory_order_relaxed);
       vocoder_mix.store(0.0f, std::memory_order_relaxed);
+      comp_gr_db.store(0.0f, std::memory_order_relaxed);
     }
   };
 

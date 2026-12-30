@@ -72,6 +72,7 @@ namespace vital {
 
       void reset(poly_mask reset_mask) override;
       void hardReset() override;
+      void ensureMemory();
 
       poly_float getDrive() { return scale_; }
       poly_float getResonance() { return feedback_; }
@@ -82,6 +83,7 @@ namespace vital {
 
     protected:
       std::unique_ptr<Memory> memory_;
+      int target_size_;
 
       FeedbackStyle feedback_style_;
       poly_float max_period_;

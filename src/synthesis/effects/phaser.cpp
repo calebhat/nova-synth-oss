@@ -40,8 +40,15 @@ namespace vital {
 
   void Phaser::hardReset() {
     phaser_filter_->reset(constants::kFullMask);
+    mix_ = 0.0f;
     mod_depth_ = input(kModDepth)->at(0);
     phase_offset_ = input(kPhaseOffset)->at(0);
+  }
+
+  void Phaser::setSampleRate(int sample_rate) {
+    ProcessorRouter::setSampleRate(sample_rate);
+    if (phaser_filter_)
+      phaser_filter_->setSampleRate(sample_rate);
   }
 
   void Phaser::process(int num_samples) {
@@ -76,11 +83,12 @@ namespace vital {
       poly_int folded_phase = utils::maskLoad(shifted_phase, -shifted_phase, fold_mask);
       poly_float modulation = utils::toFloat(folded_phase) * (2.0f / INT_MAX) - 1.0f;
       cutoff_.buffer[i] = center_buffer[i] + modulation * current_mod_depth;
+      current_phase += tick_delta_phase;
     }
 
     phaser_filter_->processWithInput(audio_in, num_samples);
 
-    phase_ += utils::toInt((tick_delta * num_samples) * UINT_MAX);
+    phase_ = current_phase;
     poly_float current_mix = mix_;
     mix_ = utils::clamp(input(kMix)->at(0), 0.0f, 1.0f);
     poly_float delta_mix = (mix_ - current_mix) * (1.0f / num_samples);

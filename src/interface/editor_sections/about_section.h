@@ -57,9 +57,9 @@ class AboutSection : public Overlay {
     static constexpr int kPaddingX = 25;
     static constexpr int kPaddingY = 15;
     static constexpr int kButtonHeight = 30;
-    static constexpr int kLeftLogoBuffer = 95;
-    static constexpr int kNameRightBuffer = 85;
-    static constexpr int kLogoWidth = 96;
+    static constexpr int kLeftLogoBuffer = 40;
+    static constexpr int kNameRightBuffer = 25;
+    static constexpr int kLogoWidth = 80;
 
     static constexpr float kMultExtraSmall = 0.5f;
     static constexpr float kMultSmall = 0.7f;

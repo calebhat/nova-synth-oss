@@ -25,6 +25,8 @@
 #include "text_look_and_feel.h"
 #include "utils.h"
 
+#include <algorithm>
+
 namespace {
   Path getPathForEffect(String effect) {
     if (effect == "compressor")
@@ -88,17 +90,22 @@ void DraggableEffect::paint(Graphics& g) {
     g.setColour(findColour(Skin::kPowerButtonOff, true));
   g.drawRoundedRectangle(0.5f, 0.5f, getWidth() - 1.0f, getHeight() - 1.0f, round_amount, 1.0f);
 
-  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(size_ratio_ * 12.0f));
-  float text_x = getWidth() * kLeftPadding;
+  g.setFont(Fonts::instance()->proportional_regular().withPointHeight(size_ratio_ * 11.4f));
+  float text_x = std::max(getWidth() * kLeftPadding, static_cast<float>(getTitleWidth()) - 1.0f * size_ratio_);
   StringArray tokens;
   tokens.addTokens(getName(), "_", "");
   String text = tokens[0];
-  text = text.substring(0, 1).toUpperCase() + text.substring(1);
-  g.drawText(text, text_x, 0, getWidth() - text_x, getHeight(), Justification::centredLeft, true);
+  if (text.equalsIgnoreCase("eq"))
+    text = "EQ";
+  else
+    text = text.substring(0, 1).toUpperCase() + text.substring(1);
 
-  float icon_width = kIconSize * getHeight();
-  float icon_x = getWidth() / 2.0f + (getWidth() / 2.0f - icon_width) / 2.0f;
+  float icon_width = (kIconSize * 0.80f) * getHeight();
+  float icon_x = getWidth() - icon_width - std::max(5.0f, 8.0f * size_ratio_);
   float icon_y = (getHeight() - icon_width) / 2.0f;
+  float text_w = std::max(24.0f, icon_x - text_x - 4.0f * size_ratio_);
+  g.drawFittedText(text, static_cast<int>(text_x), 0, static_cast<int>(text_w), getHeight(),
+                   Justification::centredLeft, 1, 0.72f);
   Rectangle<float> icon_bounds(icon_x, icon_y, icon_width, icon_width);
   g.fillPath(icon_, icon_.getTransformToScaleToFit(icon_bounds, true));
 
@@ -121,8 +128,8 @@ void DraggableEffect::paint(Graphics& g) {
 }
 
 void DraggableEffect::resized() {
-  int width = getTitleWidth();
-  enable_->setBounds(0, 0, width, width);
+  int btn_size = std::min(static_cast<int>(getTitleWidth()), getHeight());
+  enable_->setBounds(0, (getHeight() - btn_size) / 2, btn_size, btn_size);
   background_->redrawImage(true);
 }
 

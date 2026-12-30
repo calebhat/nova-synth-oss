@@ -224,7 +224,9 @@ Rectangle<int> SynthesisInterface::getCollapseButtonBounds(int module_index) con
     // Horizontal title row: just right of the power button.
     return Rectangle<int>(bounds.getX() + title_width, bounds.getY() + (title_width - size) / 2, size, size);
   }
-  // Sideways rail: bottom of the rail.
+  // Sideways rail: bottom of the rail (hide on very short rails like compact SampleSection so it doesn't overlap heading).
+  if (bounds.getHeight() < static_cast<int>(std::round(96.0f * size_ratio_)))
+    return {};
   int x = bounds.getX() + (title_width - size) / 2;
   int inset = std::max(2, static_cast<int>(4 * size_ratio_));
   return Rectangle<int>(x, bounds.getBottom() - size - inset, size, size);

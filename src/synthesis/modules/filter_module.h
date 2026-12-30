@@ -44,6 +44,7 @@ namespace vital {
 
       void process(int num_samples) override;
       void setCreateOnValue(bool create_on_value) { create_on_value_ = create_on_value; }
+      void setDisableComb(bool disable_comb) { disable_comb_ = disable_comb; }
       void setMono(bool mono);
       Output* createModControl(std::string name, bool audio_rate = false, bool smooth_value = false,
                                Output* internal_modulation = nullptr);
@@ -64,6 +65,7 @@ namespace vital {
       bool was_on_;
       std::string prefix_;
       bool create_on_value_;
+      bool disable_comb_ = false;
       bool mono_;
 
       Value* on_;

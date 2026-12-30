@@ -181,6 +181,7 @@ namespace vital {
 
   void EffectsModulationHandler::createFilters(Output* keytrack) {
     filters_module_ = new FiltersModule();
+    filters_module_->setDisableComb(true);
     addSubmodule(filters_module_);
     addProcessor(filters_module_);
 

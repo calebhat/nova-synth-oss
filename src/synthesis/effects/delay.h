@@ -60,17 +60,19 @@ namespace vital {
         kUnclampedUnfiltered,
       };
 
-      Delay(int size) : Processor(Delay::kNumInputs, 1) {
-        memory_ = std::make_unique<MemoryType>(size);
+      Delay(int size) : Processor(Delay::kNumInputs, 1), pending_max_samples_(size > 0 ? size : 0) {
+        if (size > 0)
+          memory_ = std::make_unique<MemoryType>(size);
         last_frequency_ = 2.0f;
         feedback_ = 0.0f;
         wet_ = 0.0f;
         dry_ = 0.0f;
+        wet_duck_gain_ = 1.0f;
 
         filter_gain_ = 0.0f;
         low_coefficient_ = 0.0f;
         high_coefficient_ = 0.0f;
-        period_ = utils::min(kDefaultPeriod, size - 1);
+        period_ = (size > 0) ? utils::min(kDefaultPeriod, size - 1) : kDefaultPeriod;
         hardReset();
       }
 
@@ -80,6 +82,9 @@ namespace vital {
 
       void hardReset() override;
       void setMaxSamples(int max_samples);
+      void ensureAllocated(int min_samples = 0);
+      bool isAllocated() const noexcept { return memory_ != nullptr; }
+      void setWetDuckGain(float gain) noexcept { wet_duck_gain_ = gain; }
 
       virtual void process(int num_samples) override;
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
@@ -138,10 +143,12 @@ namespace vital {
       Delay() : Processor(0, 0) { }
 
       std::unique_ptr<MemoryType> memory_;
+      int pending_max_samples_ = 0;
       poly_float last_frequency_;
       poly_float feedback_;
       poly_float wet_;
       poly_float dry_;
+      float wet_duck_gain_;
       poly_float period_;
 
       poly_float low_coefficient_;

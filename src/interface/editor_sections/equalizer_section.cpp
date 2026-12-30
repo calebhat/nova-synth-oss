@@ -204,7 +204,7 @@ void EqualizerSection::resized() {
   high_mode_->setBounds(low_resonance_->getX(), button_y, low_resonance_->getWidth(), button_height);
 
   int selected_y = low_mode_->getBottom() + widget_margin;
-  int selected_height = knob_y - selected_y + widget_margin;
+  int selected_height = std::max(1, knob_y - selected_y - std::max(1, widget_margin / 2));
   selected_band_->setBounds(title_width + widget_margin, selected_y,
                             knobs_area.getWidth() - 2 * widget_margin, selected_height);
 

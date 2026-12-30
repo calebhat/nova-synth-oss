@@ -322,9 +322,9 @@ class SingleMacroSection : public SynthSection, public TextEditor::Listener {
     }
 
     Rectangle<int> getIndexBounds() const {
-      int pad = std::max(4, static_cast<int>(std::round(4.0f * size_ratio_)));
-      int w = static_cast<int>(std::round(20.0f * size_ratio_));
-      int h = static_cast<int>(std::round(12.0f * size_ratio_));
+      int pad = std::max(2, static_cast<int>(std::round(4.0f * size_ratio_)));
+      int w = std::max(10, static_cast<int>(std::round(20.0f * size_ratio_)));
+      int h = std::max(7, static_cast<int>(std::round(12.0f * size_ratio_)));
       return Rectangle<int>(pad, std::max(1, pad / 2), w, h);
     }
 
@@ -332,27 +332,28 @@ class SingleMacroSection : public SynthSection, public TextEditor::Listener {
     void layoutGrid() {
       int w = getWidth();
       int h = getHeight();
-      int pad = std::max(3, static_cast<int>(std::round(3.5f * size_ratio_)));
+      float r = size_ratio_;
+      int pad = std::max(2, static_cast<int>(std::round(3.5f * r)));
 
       // Knob is bottom-aligned so the "Mn" index header keeps the top-left corner clear.
-      int knob = static_cast<int>(std::round(36.0f * size_ratio_));
-      knob = std::max(16, std::min(knob, std::min(h - pad, static_cast<int>(w * 0.30f))));
+      int knob = static_cast<int>(std::round(36.0f * r));
+      knob = std::max(10, std::min(knob, std::min(h - pad, static_cast<int>(w * 0.28f))));
       int knob_y = std::max(0, std::min(h - pad / 2 - knob, h - knob));
       macro_knob_->setBounds(pad, knob_y, knob, knob);
 
       int right_x = macro_knob_->getRight() + pad;
       int right_margin = pad;
-      int right_w = std::max(52, w - right_x - right_margin);
+      int right_w = std::max(12, w - right_x - right_margin);
 
-      label_point_height_ = 11.0f * size_ratio_;
-      int top_h = std::max(14, static_cast<int>(std::round(16.0f * size_ratio_)));
-      int edit_sz = std::max(12, static_cast<int>(std::round(13.0f * size_ratio_)));
-      macro_label_->setBounds(right_x, pad / 2, std::max(24, right_w - edit_sz - 2), top_h);
+      label_point_height_ = 11.0f * r;
+      int top_h = std::max(8, static_cast<int>(std::round(16.0f * r)));
+      int edit_sz = std::max(7, static_cast<int>(std::round(13.0f * r)));
+      macro_label_->setBounds(right_x, pad / 2, std::max(8, right_w - edit_sz - 2), top_h);
       macro_label_->setTextSize(label_point_height_);
       edit_label_->setBounds(right_x + right_w - edit_sz, pad / 2 + (top_h - edit_sz) / 2, edit_sz, edit_sz);
 
       int mod_y = macro_label_->getBottom() + std::max(1, pad / 2);
-      int mod_h = std::max(16, h - pad / 2 - mod_y);
+      int mod_h = std::max(8, h - pad / 2 - mod_y);
       macro_source_->setBounds(right_x, mod_y, right_w, mod_h);
 
       value_readout_->setBounds(0, 0, 0, 0);
@@ -364,30 +365,30 @@ class SingleMacroSection : public SynthSection, public TextEditor::Listener {
       int h = getHeight();
       float r = size_ratio_;
       float vr = std::min(r, h / 250.0f);
-      int side = std::max(4, static_cast<int>(std::round(8.0f * r)));
+      int side = std::max(2, static_cast<int>(std::round(8.0f * r)));
 
       label_point_height_ = 13.0f * r;
-      int edit_sz = std::max(12, static_cast<int>(std::round(14.0f * r)));
+      int edit_sz = std::max(7, static_cast<int>(std::round(14.0f * r)));
       int name_y = static_cast<int>(std::round(14.0f * vr));
-      int name_h = std::max(14, static_cast<int>(std::round(18.0f * r)));
+      int name_h = std::max(8, static_cast<int>(std::round(18.0f * r)));
       int name_inset = side + edit_sz + 2;
-      macro_label_->setBounds(name_inset, name_y, std::max(24, w - 2 * name_inset), name_h);
+      macro_label_->setBounds(name_inset, name_y, std::max(10, w - 2 * name_inset), name_h);
       macro_label_->setTextSize(label_point_height_);
       edit_label_->setBounds(w - side - edit_sz, name_y + (name_h - edit_sz) / 2, edit_sz, edit_sz);
 
       int knob = static_cast<int>(std::round(80.0f * std::min(r, vr)));
-      knob = std::max(24, std::min(knob, w - 2 * side));
+      knob = std::max(14, std::min(knob, w - 2 * side));
       int knob_y = static_cast<int>(std::round(42.0f * vr));
       macro_knob_->setBounds((w - knob) / 2, knob_y, knob, knob);
 
       int readout_y = std::max(macro_knob_->getBottom() + 2, static_cast<int>(std::round(128.0f * vr)));
-      int readout_h = std::max(14, static_cast<int>(std::round(20.0f * r)));
-      value_readout_->setBounds(side, readout_y, std::max(24, w - 2 * side), readout_h);
+      int readout_h = std::max(8, static_cast<int>(std::round(20.0f * r)));
+      value_readout_->setBounds(side, readout_y, std::max(10, w - 2 * side), readout_h);
       value_readout_->setTextSize(16.0f * r);
 
-      int chips_y = std::max(value_readout_->getBottom() + 4, static_cast<int>(std::round(156.0f * vr)));
-      int chips_h = std::max(16, h - side - chips_y);
-      macro_source_->setBounds(side, chips_y, std::max(24, w - 2 * side), chips_h);
+      int chips_y = std::max(value_readout_->getBottom() + 2, static_cast<int>(std::round(156.0f * vr)));
+      int chips_h = std::max(10, h - side - chips_y);
+      macro_source_->setBounds(side, chips_y, std::max(10, w - 2 * side), chips_h);
     }
 
     int index_;

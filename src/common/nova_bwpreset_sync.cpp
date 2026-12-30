@@ -392,7 +392,7 @@ namespace {
 
   File resolveTargetBwpresetFile(const String& clean_name, const String& canonical_style, bool is_fx) {
     File vault_root = File::getSpecialLocation(File::userHomeDirectory)
-                          .getChildFile("Bitwig Studio/Library/Presets/00-NOVA-Caleb");
+                          .getChildFile("Bitwig Studio/Library/Presets/NOVA-User");
     static const char* kCategories[] = {
       "02-Basses-and-Subs",
       "03-Pads-and-Supersaws",
@@ -488,7 +488,7 @@ bool NovaBwpresetSync::buildBwpresetBytes(const json& patch_data,
     eff_tags = patch_copy["tags"].get<std::string>();
   }
   if (eff_tags.empty())
-    eff_tags = is_fx ? "novasynthfx caleb" : "novasynth caleb";
+    eff_tags = is_fx ? "novasynthfx user" : "novasynth user";
 
   std::string eff_comment;
   if (patch_copy.count("comments") && patch_copy["comments"].is_string())

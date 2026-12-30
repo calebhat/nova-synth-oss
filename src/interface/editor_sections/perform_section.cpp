@@ -146,8 +146,10 @@ void PerformSection::resized() {
   filter_title_->setBounds(well.getX() + pad, well.getY() + pad, half - pad, row_h);
   filter_model_->setBounds(well.getX() + pad, well.getY() + pad + row_h, half - pad, row_h);
   if (filter_picker_hotspot_) {
+    int hotspot_w = bound_filter_ ? std::max(100, static_cast<int>(200 * size_ratio_))
+                                  : std::max(120, well.getWidth() - 2 * pad);
     filter_picker_hotspot_->setBounds(well.getX() + pad, well.getY() + pad,
-                                      std::max(120, static_cast<int>(180 * size_ratio_)), row_h * 2);
+                                      hotspot_w, row_h * 2);
     filter_picker_hotspot_->toFront(false);
   }
   cutoff_readout_->setBounds(well.getX() + half, well.getY() + pad, half - pad, row_h);

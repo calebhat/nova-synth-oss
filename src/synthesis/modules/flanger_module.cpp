@@ -30,10 +30,10 @@ namespace vital {
   FlangerModule::~FlangerModule() { }
 
   void FlangerModule::init() {
-    static constexpr int kMaxSamples = 40000;
     static const cr::Value kDelayStyle(StereoDelay::kClampedUnfiltered);
 
-    delay_ = new StereoDelay(kMaxSamples);
+    // Lazy-allocate StereoDelay buffer on enable() (saves 1 MB/instance when flanger_on == 0).
+    delay_ = new StereoDelay(0);
     addIdleProcessor(delay_);
     phase_ = 0.0f;
     delay_->useOutput(output(kAudioOutput));

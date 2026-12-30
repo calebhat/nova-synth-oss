@@ -131,5 +131,8 @@ Font DefaultLookAndFeel::getPopupMenuFont() {
 }
 
 Font DefaultLookAndFeel::getSliderPopupFont(Slider& slider) {
-  return Fonts::instance()->proportional_regular().withPointHeight(14.0f);
+  float scale = 1.0f;
+  if (SynthSection* sec = slider.findParentComponentOfClass<SynthSection>())
+    scale = std::clamp(sec->getSizeRatio(), 0.65f, 2.5f);
+  return Fonts::instance()->proportional_regular().withPointHeight(14.0f * scale);
 }

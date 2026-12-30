@@ -1,0 +1,159 @@
+diff --git a/src/wrapper/clap-juce-wrapper.cpp b/src/wrapper/clap-juce-wrapper.cpp
+index fda2a3b..71d6474 100644
+--- a/src/wrapper/clap-juce-wrapper.cpp
++++ b/src/wrapper/clap-juce-wrapper.cpp
+@@ -558,6 +558,9 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+ #endif
+         defineAudioPorts();
+ 
++        if (_host.canUseTrackInfo())
++            trackInfoChanged();
++
+         return true;
+     }
+ 
+@@ -849,6 +852,10 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+                     1.0 * (double)transportInfo->song_pos_beats / CLAP_BEATTIME_FACTOR;
+                 info.ppqPositionOfLastBarStart =
+                     1.0 * (double)transportInfo->bar_start / CLAP_BEATTIME_FACTOR;
++                info.ppqLoopStart =
++                    1.0 * (double)transportInfo->loop_start_beats / CLAP_BEATTIME_FACTOR;
++                info.ppqLoopEnd =
++                    1.0 * (double)transportInfo->loop_end_beats / CLAP_BEATTIME_FACTOR;
+             }
+             if (flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE)
+             {
+@@ -1294,18 +1301,63 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+                                                                 automation_state, juceColourPtr);
+     }
+ 
++    bool enableDraftExtensions() const noexcept override { return true; }
++
++    bool implementsProjectLocation() const noexcept override { return true; }
++
++    void projectLocationSet(const clap_project_location_element *path,
++                            uint32_t num_elements) noexcept override
++    {
++        if (path == nullptr || num_elements == 0 || processor == nullptr)
++            return;
++
++        juce::AudioProcessor::TrackProperties juceTrackInfo{};
++        bool hasAny = false;
++        for (uint32_t i = 0; i < num_elements; ++i)
++        {
++            const auto &el = path[i];
++            if (el.kind == CLAP_PROJECT_LOCATION_TRACK)
++            {
++                if (el.name[0] != '\0')
++                {
++                    juceTrackInfo.name = juce::CharPointer_UTF8(el.name);
++                    hasAny = true;
++                }
++                if (el.flags & CLAP_PROJECT_LOCATION_HAS_COLOR)
++                {
++#if JUCE_VERSION >= 0x08000B
++                    juceTrackInfo.colourARGB = clapColourToJUCEColour(el.color).getARGB();
++#else
++                    juceTrackInfo.colour = clapColourToJUCEColour(el.color);
++#endif
++                    hasAny = true;
++                }
++            }
++        }
++        if (hasAny)
++            processor->updateTrackProperties(juceTrackInfo);
++    }
++
+     bool implementRemoteControls() const noexcept override
+     {
+         if (processorAsClapExtensions)
+             return processorAsClapExtensions->supportsRemoteControls();
++#if defined(NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS) && NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS
++        return !paramPtrByClapID.empty();
++#else
+         return false;
++#endif
+     }
+ 
+     uint32_t remoteControlsPageCount() noexcept override
+     {
+         if (processorAsClapExtensions)
+             return processorAsClapExtensions->remoteControlsPageCount();
++#if defined(NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS) && NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS
++        return paramPtrByClapID.empty() ? 0u : 1u;
++#else
+         return 0;
++#endif
+     }
+ 
+     bool remoteControlsPageGet(uint32_t pageIndex,
+@@ -1339,6 +1391,33 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+ 
+             return true;
+         }
++#if defined(NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS) && NOVA_CLAP_DEFAULT_MACRO_REMOTE_CONTROLS
++        if (pageIndex == 0 && page != nullptr)
++        {
++            std::memset(page, 0, sizeof(*page));
++            juce::String("Main").copyToUTF8(page->section_name, CLAP_NAME_SIZE);
++            juce::String("Macros").copyToUTF8(page->page_name, CLAP_NAME_SIZE);
++            page->page_id = 1;
++            page->is_for_preset = false;
++            size_t slot = 0;
++            for (auto *juceParam :
++#if JUCE_VERSION >= 0x060103
++                 juceParameters
++#else
++                 juceParameters.params
++#endif
++            )
++            {
++                if (slot >= CLAP_REMOTE_CONTROLS_COUNT)
++                    break;
++                auto it = clapIDByParamPtr.find(juceParam);
++                page->param_ids[slot++] = (it != clapIDByParamPtr.end()) ? it->second : CLAP_INVALID_ID;
++            }
++            while (slot < CLAP_REMOTE_CONTROLS_COUNT)
++                page->param_ids[slot++] = CLAP_INVALID_ID;
++            return true;
++        }
++#endif
+         return false;
+     }
+ 
+@@ -2267,9 +2346,11 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+ 
+     void guiDestroy() noexcept override
+     {
++        const juce::MessageManagerLock mmLock;
+         if (editorWrapper)
+         {
+             juce::PopupMenu::dismissAllActiveMenus();
++            editorWrapper->setVisible(false);
+             editorWrapper.reset(nullptr);
+         }
+         guiParentAttached = false;
+@@ -2527,6 +2608,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+     {
+         juce::ignoreUnused(displayName);
+         const juce::MessageManagerLock mmLock;
++        if (!editorWrapper)
++            return false;
+         editorWrapper->setVisible(false);
+         editorWrapper->addToDesktop(0, (void *)window);
+ #if JUCE_VERSION >= 0x08000D
+@@ -2543,8 +2626,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         }
+ #endif
+         auto *display = juce::XWindowSystem::getInstance()->getDisplay();
+-        juce::X11Symbols::getInstance()->xReparentWindow(
+-            display, (Window)editorWrapper->getWindowHandle(), window, 0, 0);
++        auto childWindow = (Window)editorWrapper->getWindowHandle();
++        if (display != nullptr && childWindow != 0 && window != 0)
++        {
++            juce::X11Symbols::getInstance()->xReparentWindow(display, childWindow, window, 0, 0);
++            juce::X11Symbols::getInstance()->xSync(display, False);
++        }
+         editorWrapper->setVisible(true);
+         return true;
+     }

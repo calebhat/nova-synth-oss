@@ -602,6 +602,7 @@ String SynthSlider::getSliderTextFromValue(double value) {
   };
 
   if (has_parameter_assignment_) {
+#if !NOVA_FX_PLUGIN
     if (sname == "macro_control_3") {
       double v = std::clamp(value, 0.0, 1.0);
       int ms = static_cast<int>(std::lround(1.0 + std::pow(v, 2.2) * 1800.0));
@@ -612,13 +613,14 @@ String SynthSlider::getSliderTextFromValue(double value) {
       int ms = static_cast<int>(std::lround(35.0 + std::pow(v, 2.0) * 3200.0));
       return popup_prefix_ + String(ms) + " ms";
     }
+#endif
     if (sname.rfind("macro_control_", 0) == 0) {
       double v = std::clamp(value, 0.0, 1.0);
       return popup_prefix_ + String(static_cast<int>(std::lround(v * 100.0))) + "%";
     }
     if (sname == "nova_pitch_speed") {
       double v = std::clamp(value, 0.0, 1.0);
-      int ms = static_cast<int>(std::lround(2.0 * std::pow(60.0, 1.0 - v)));
+      int ms = (v >= 0.995) ? 0 : static_cast<int>(std::lround(1.0 * std::pow(120.0, 1.0 - v)));
       return popup_prefix_ + String(ms) + " ms";
     }
     if (sname == "nova_pump_rate") {
@@ -634,21 +636,26 @@ String SynthSlider::getSliderTextFromValue(double value) {
       int idx = vital::utils::iclamp(static_cast<int>(std::lround(value)), 0,
                                      vital::constants::kNumSyncedFrequencyRatios - 1);
       String base = string_lookup_ ? String(string_lookup_[idx]) : String(idx);
-      double ratio = static_cast<double>(vital::constants::kSyncedFrequencyRatios[idx]);
-      if (ratio > 0.0) {
-        double sync_mult = 1.0;
-        if (synth_interface_ && synth_interface_->getSynth()) {
-          std::string sync_name = sname.substr(0, sname.size() - 5) + "sync";
-          auto& ctrls = synth_interface_->getSynth()->getControls();
-          auto it = ctrls.find(sync_name);
-          if (it != ctrls.end() && it->second) {
-            int sm = static_cast<int>(std::lround(it->second->value()));
-            if (sm == 2) sync_mult = 1.5;        // Dotted: 1.5x period
-            else if (sm == 3) sync_mult = 2.0 / 3.0; // Triplet: 2/3x period
+      // Narrow inline rotary/pill boxes show compact ratio only (zero clipping into note icon!);
+      // hover popup tooltips include the computed ms/s period.
+      bool compact_inline = popup_prefix_.isEmpty();
+      if (!compact_inline) {
+        double ratio = static_cast<double>(vital::constants::kSyncedFrequencyRatios[idx]);
+        if (ratio > 0.0) {
+          double sync_mult = 1.0;
+          if (synth_interface_ && synth_interface_->getSynth()) {
+            std::string sync_name = sname.substr(0, sname.size() - 5) + "sync";
+            auto& ctrls = synth_interface_->getSynth()->getControls();
+            auto it = ctrls.find(sync_name);
+            if (it != ctrls.end() && it->second) {
+              int sm = static_cast<int>(std::lround(it->second->value()));
+              if (sm == 2) sync_mult = 1.5;
+              else if (sm == 3) sync_mult = 2.0 / 3.0;
+            }
           }
+          double sec = ((60.0 / getHostBpm()) / ratio) * sync_mult;
+          return popup_prefix_ + base + " (" + formatDurationMsOrSec(sec) + ")";
         }
-        double sec = ((60.0 / getHostBpm()) / ratio) * sync_mult;
-        return popup_prefix_ + base + " (" + formatDurationMsOrSec(sec) + ")";
       }
       return popup_prefix_ + base;
     }
@@ -685,8 +692,11 @@ double SynthSlider::getValueFromText(const String& text) {
   String cleaned = text.removeCharacters(" ").toLowerCase();
   const std::string sname = getName().toStdString();
   if (sname == "nova_pitch_speed" && cleaned.endsWith("ms")) {
-    double ms = std::clamp(cleaned.dropLastCharacters(2).getDoubleValue(), 2.0, 120.0);
-    return std::clamp(1.0 - std::log(ms / 2.0) / std::log(60.0), 0.0, 1.0);
+    double ms = cleaned.dropLastCharacters(2).getDoubleValue();
+    if (ms <= 0.5)
+      return 1.0;
+    ms = std::clamp(ms, 1.0, 120.0);
+    return std::clamp(1.0 - std::log(ms) / std::log(120.0), 0.0, 1.0);
   }
   if (isMsTimeSliderParam(sname) && cleaned.endsWith("ms")) {
     double sec = std::max(0.0, cleaned.dropLastCharacters(2).getDoubleValue() * 0.001);

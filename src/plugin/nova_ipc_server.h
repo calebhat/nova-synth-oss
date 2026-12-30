@@ -3,7 +3,7 @@
  * Non-blocking UNIX domain stream socket per plugin instance, registered in
  * /tmp/nova-synth-instances.json (flock-protected, stale-PID pruned).
  * Dispatches state mutations safely via juce::MessageManager::callAsync so
- * Caleb's open OpenGL wavetable GUI animates live at 60fps.
+ * open OpenGL wavetable GUI animates live at 60fps.
  *
  * Supported JSON commands (newline-delimited JSON request -> JSON response):
  *   - ping

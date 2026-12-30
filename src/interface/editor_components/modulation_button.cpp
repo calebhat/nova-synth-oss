@@ -73,10 +73,17 @@ void ModulationButton::setConnectionCount(int count, bool repaint_bg) {
 namespace mod_btn_detail {
   inline float getButtonSizeRatio(const Component* comp) {
     if (const auto* sec = comp->findParentComponentOfClass<SynthSection>())
-      return std::max(0.75f, sec->getSizeRatio());
+      return std::max(0.52f, sec->getSizeRatio());
     return 1.0f;
   }
 } // namespace mod_btn_detail
+
+bool ModulationButton::isCompactMpePill() const {
+  if (isHorizontalTray() || getHeight() <= 0)
+    return false;
+  float ratio = mod_btn_detail::getButtonSizeRatio(this);
+  return getHeight() <= static_cast<int>(std::round(28.0f * ratio));
+}
 
 int ModulationButton::getMaxVisibleChips() const {
   if (isCompactMpePill())
@@ -85,7 +92,7 @@ int ModulationButton::getMaxVisibleChips() const {
   float ratio = mod_btn_detail::getButtonSizeRatio(this);
   if (isHorizontalTray()) {
     int h = getHeight();
-    return (h >= static_cast<int>(std::round(34.0f * ratio))) ? 2 : 1;
+    return (h >= std::max(30, static_cast<int>(std::round(34.0f * ratio)))) ? 2 : 1;
   }
 
   // Vertical tab rail (e.g. 76px wide ENV/LFO/RND or Wheel tile)
@@ -303,21 +310,26 @@ void ModulationButton::paintBackground(Graphics& g) {
       g.drawRoundedRectangle(pill.reduced(0.5f), r, 1.0f);
     }
 
-    // Small family dot on left
-    float dot_d = 5.0f;
+    // Small family dot on left (scaled smoothly across 0.60x..2.0x)
+    float pr = mod_btn_detail::getButtonSizeRatio(this);
+    float dot_d = std::max(3.0f, 5.0f * pr);
+    float dot_pad = std::max(3.0f, 6.0f * pr);
     g.setColour(connection_count_ > 0 || selected_ ? pal.primary : pal.primary.withAlpha(0.35f));
-    g.fillEllipse(pill.getX() + 6.0f, pill.getCentreY() - dot_d * 0.5f, dot_d, dot_d);
+    g.fillEllipse(pill.getX() + dot_pad, pill.getCentreY() - dot_d * 0.5f, dot_d, dot_d);
 
     String text = text_override_.isNotEmpty() ? text_override_ : ModulationMatrix::getUiSourceDisplayName(getName());
     text = NovaType::ascii(text);
     if (connection_count_ > 0)
       text += " " + String(connection_count_);
 
-    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::clamp(height * 0.40f, 8.5f, 10.5f)));
+    float text_x = pill.getX() + dot_pad + dot_d + std::max(2.0f, 3.0f * pr);
+    float text_w = std::max(8.0f, pill.getRight() - text_x - std::max(2.0f, 4.0f * pr));
+    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::clamp(height * 0.42f, 6.0f, 22.0f)));
     g.setColour(connection_count_ > 0 || selected_ ? Colour(0xfff2f5f9) : findColour(Skin::kLabelText, true));
-    g.drawText(text, static_cast<int>(pill.getX() + 14.0f), static_cast<int>(pill.getY()),
-               std::max(10, static_cast<int>(pill.getWidth() - 18.0f)), static_cast<int>(pill.getHeight()),
-               Justification::centredLeft, true);
+    g.drawFittedText(text,
+                     Rectangle<int>(static_cast<int>(text_x), static_cast<int>(pill.getY()),
+                                    static_cast<int>(text_w), static_cast<int>(pill.getHeight())),
+                     Justification::centredLeft, 1, 0.70f);
     return;
   }
 
@@ -379,20 +391,20 @@ void ModulationButton::paintBackground(Graphics& g) {
 
     g.setColour(selected_ ? pal.highlight : (connection_count_ > 0 ? Colour(0xffe4e7eb) : findColour(Skin::kLabelText, true)));
     g.setFont(Fonts::instance()->proportional_regular().withPointHeight(
-        std::clamp(font_size_ * (font_size_ < 11.5f ? ratio : 1.0f), 9.0f * ratio, 13.0f * ratio)));
-    g.drawText(text, text_left, static_cast<int>(std::round(2.0f * ratio)),
-               std::max(10, text_right - text_left), static_cast<int>(std::round(15.0f * ratio)),
-               Justification::centredLeft, true);
+        std::clamp(font_size_ * (font_size_ < 11.5f ? ratio : 1.0f), 6.2f * std::max(0.8f, ratio), 22.0f)));
+    g.drawFittedText(text, text_left, static_cast<int>(std::round(2.0f * ratio)),
+                     std::max(8, text_right - text_left), static_cast<int>(std::round(15.0f * ratio)),
+                     Justification::centredLeft, 1, 0.72f);
   }
   else if (connection_count_ == 0) {
     // Empty horizontal tray hint (strictly 7-bit ASCII)
     Rectangle<int> map_rect = getMapButtonBounds();
-    int hint_left = static_cast<int>(meter_bounds.getRight()) + static_cast<int>(std::round(5.0f * ratio));
-    int hint_right = map_rect.isEmpty() ? (width - 5) : (map_rect.getX() - 4);
-    g.setColour(pal.primary.withAlpha(0.42f));
-    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::clamp(8.5f * ratio, 8.5f, 15.0f)));
-    g.drawText("DRAG / MAP", hint_left, 0, std::max(10, hint_right - hint_left), height,
-               Justification::centredLeft, true);
+    int hint_left = static_cast<int>(meter_bounds.getRight()) + static_cast<int>(std::round(4.0f * ratio));
+    int hint_right = map_rect.isEmpty() ? (width - 4) : (map_rect.getX() - 3);
+    g.setColour(pal.primary.withAlpha(0.68f));
+    g.setFont(Fonts::instance()->proportional_regular().withPointHeight(std::clamp(9.2f * ratio, 5.8f, 20.0f)));
+    g.drawFittedText("DRAG / MAP", hint_left, 0, std::max(8, hint_right - hint_left), height,
+                     Justification::centredLeft, 1, 0.72f);
   }
 
   // Built-in [MAP] / [M] pill button
@@ -414,7 +426,7 @@ void ModulationButton::paintBackground(Graphics& g) {
     }
     String map_txt = (map_rect.getWidth() >= static_cast<int>(std::round(26.0f * ratio))) ? "MAP" : "M";
     g.setFont(Fonts::instance()->proportional_regular().withPointHeight(
-        std::clamp(mf.getHeight() * 0.62f, 7.5f * ratio, 13.0f * ratio)));
+        std::clamp(mf.getHeight() * 0.62f, 5.5f, 20.0f)));
     g.drawText(map_txt, map_rect, Justification::centred, false);
   }
 }
@@ -433,7 +445,9 @@ void ModulationButton::resized() {
   Rectangle<float> meter_bounds = getMeterBounds().toFloat();
   int left = static_cast<int>(meter_bounds.getRight());
   int width = std::max(8, getWidth() - left);
-  int top = isHorizontalTray() ? 2 : 18;
+  float ratio = mod_btn_detail::getButtonSizeRatio(this);
+  int top = isHorizontalTray() ? std::max(1, static_cast<int>(std::round(2.0f * ratio)))
+                               : static_cast<int>(std::round(19.0f * ratio));
   int height = std::max(8, getHeight() - top);
 
   float size_mult = 1.0f - 2.0f * kBorder;

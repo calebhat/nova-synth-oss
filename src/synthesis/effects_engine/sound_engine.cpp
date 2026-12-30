@@ -27,6 +27,7 @@
 #include "nova_fx_telemetry.h"
 #include "nova_output_bus.h"
 #include "nova_pitch_processor.h"
+#include "nova_neural_timbre.h"
 #include "nova_spectral_morph.h"
 #include "nova_studio_fx.h"
 #include "operators.h"
@@ -36,11 +37,13 @@
 namespace vital {
 
   SoundEngine::SoundEngine() : SynthModule(0, 1), modulation_handler_(nullptr), nova_pitch_(nullptr),
-                               upsampler_(nullptr), effect_chain_(nullptr), nova_spectral_morph_(nullptr),
+                               nova_neural_timbre_(nullptr), upsampler_(nullptr), effect_chain_(nullptr), nova_spectral_morph_(nullptr),
                                nova_studio_fx_(nullptr), nova_output_bus_(nullptr),
                                volume_control_(nullptr), stereo_routing_control_(nullptr),
                                stereo_mode_control_(nullptr), pitch_snap_control_(nullptr),
-                               vocal_double_control_(nullptr), stutter_mode_control_(nullptr),
+                               pitch_smooth_control_(nullptr), formant_shift_control_(nullptr),
+                               vocal_double_control_(nullptr), harmony_mix_control_(nullptr),
+                               vocoder_mix_control_(nullptr), stutter_mode_control_(nullptr),
                                soft_clip_control_(nullptr), fx_telemetry_(nullptr), status_updates_enabled_(true),
                                active_fx_oversample_(1), last_oversampling_amount_(-1),
                                last_sample_rate_(-1), peak_meter_(nullptr) {
@@ -83,6 +86,9 @@ namespace vital {
 
     Output* pitch_snap = createMonoModControl("nova_pitch_snap");
     Output* pitch_speed = createMonoModControl("nova_pitch_speed");
+    Output* pitch_smooth = createMonoModControl("nova_pitch_smooth");
+    Output* pitch_humanize = createMonoModControl("nova_pitch_humanize");
+    Value* pitch_note_mask = createBaseControl("nova_pitch_note_mask");
     Output* formant_shift = createMonoModControl("nova_formant_shift");
     Output* vocal_double = createMonoModControl("nova_vocal_double");
     Value* key_root = createBaseControl("nova_key_root");
@@ -92,10 +98,18 @@ namespace vital {
     Output* pitch_mix = createMonoModControl("nova_pitch_mix");
     Output* vocoder_mix = createMonoModControl("nova_vocoder_mix");
     Value* vocoder_mode = createBaseControl("nova_vocoder_mode");
+    Output* midi_vocal_mix = createMonoModControl("nova_midi_vocal_mix");
+    Output* midi_vocal_formant = createMonoModControl("nova_midi_vocal_formant");
+    Output* neural_timbre_mix = createMonoModControl("nova_neural_timbre_mix");
+    Output* neural_timbre_formant = createMonoModControl("nova_neural_timbre_formant");
+    Output* neural_timbre_preserve = createMonoModControl("nova_neural_timbre_preserve");
 
     nova_pitch_ = new NovaPitchProcessor();
     nova_pitch_->plug(pitch_snap, NovaPitchProcessor::kPitchSnap);
     nova_pitch_->plug(pitch_speed, NovaPitchProcessor::kPitchSpeed);
+    nova_pitch_->plug(pitch_smooth, NovaPitchProcessor::kPitchSmooth);
+    nova_pitch_->plug(pitch_humanize, NovaPitchProcessor::kPitchHumanize);
+    nova_pitch_->plug(pitch_note_mask, NovaPitchProcessor::kPitchNoteMask);
     nova_pitch_->plug(formant_shift, NovaPitchProcessor::kFormantShift);
     nova_pitch_->plug(vocal_double, NovaPitchProcessor::kVocalDouble);
     nova_pitch_->plug(key_root, NovaPitchProcessor::kKeyRoot);
@@ -105,7 +119,15 @@ namespace vital {
     nova_pitch_->plug(pitch_mix, NovaPitchProcessor::kPitchMix);
     nova_pitch_->plug(vocoder_mix, NovaPitchProcessor::kVocoderMix);
     nova_pitch_->plug(vocoder_mode, NovaPitchProcessor::kVocoderMode);
+    nova_pitch_->plug(midi_vocal_mix, NovaPitchProcessor::kMidiVocalMix);
+    nova_pitch_->plug(midi_vocal_formant, NovaPitchProcessor::kMidiVocalFormant);
     addIdleProcessor(nova_pitch_);
+
+    nova_neural_timbre_ = new NovaNeuralTimbreProcessor();
+    nova_neural_timbre_->plug(neural_timbre_mix, NovaNeuralTimbreProcessor::kMix);
+    nova_neural_timbre_->plug(neural_timbre_formant, NovaNeuralTimbreProcessor::kFormantShift);
+    nova_neural_timbre_->plug(neural_timbre_preserve, NovaNeuralTimbreProcessor::kPreserve);
+    addIdleProcessor(nova_neural_timbre_);
 
     upsampler_ = new Upsampler();
     addIdleProcessor(upsampler_);
@@ -180,6 +202,7 @@ namespace vital {
     Output* nova_flip_swing = createMonoModControl("nova_flip_swing");
     Output* nova_flip_choke = createMonoModControl("nova_flip_choke");
     Value* nova_flip_mask = createBaseControl("nova_flip_mask");
+    Value* nova_stutter_clean = createBaseControl("nova_stutter_clean");
 
     nova_studio_fx_ = new NovaStudioFxProcessor();
     nova_studio_fx_->plug(nova_spectral_morph_, NovaStudioFxProcessor::kAudio);
@@ -196,6 +219,7 @@ namespace vital {
     nova_studio_fx_->plug(nova_flip_swing, NovaStudioFxProcessor::kFlipSwing);
     nova_studio_fx_->plug(nova_flip_choke, NovaStudioFxProcessor::kFlipChoke);
     nova_studio_fx_->plug(nova_flip_mask, NovaStudioFxProcessor::kFlipMask);
+    nova_studio_fx_->plug(nova_stutter_clean, NovaStudioFxProcessor::kStutterClean);
 
     Output* nova_sub_mono_hz = createMonoModControl("nova_sub_mono_hz");
     Output* nova_pocket_hpf_hz = createMonoModControl("nova_pocket_hpf_hz");
@@ -205,6 +229,7 @@ namespace vital {
     Output* nova_vocal_pocket_db = createMonoModControl("nova_vocal_pocket_db");
     Value* nova_bus_role = createBaseControl("nova_bus_role");
     Output* nova_sc_low_db = createMonoModControl("nova_sc_low_db");
+    Output* nova_pump_shape = createMonoModControl("nova_pump_shape");
 
     nova_output_bus_ = new NovaOutputBus();
     nova_output_bus_->plug(nova_studio_fx_, NovaOutputBus::kAudio);
@@ -217,6 +242,7 @@ namespace vital {
     nova_output_bus_->plug(nova_vocal_pocket_db, NovaOutputBus::kVocalPocketDb);
     nova_output_bus_->plug(nova_bus_role, NovaOutputBus::kBusRole);
     nova_output_bus_->plug(nova_sc_low_db, NovaOutputBus::kScLowDb);
+    nova_output_bus_->plug(nova_pump_shape, NovaOutputBus::kPumpShape);
 
     peak_meter_ = new PeakMeter();
     peak_meter_->plug(nova_output_bus_, 0);
@@ -244,8 +270,16 @@ namespace vital {
       nova_output_bus_->plug(data_->controls["beats_per_minute"], NovaOutputBus::kBeatsPerSecond);
     if (data_->controls.count("nova_pitch_snap"))
       pitch_snap_control_ = data_->controls["nova_pitch_snap"];
+    if (data_->controls.count("nova_pitch_smooth"))
+      pitch_smooth_control_ = data_->controls["nova_pitch_smooth"];
+    if (data_->controls.count("nova_formant_shift"))
+      formant_shift_control_ = data_->controls["nova_formant_shift"];
     if (data_->controls.count("nova_vocal_double"))
       vocal_double_control_ = data_->controls["nova_vocal_double"];
+    if (data_->controls.count("nova_harmony_mix"))
+      harmony_mix_control_ = data_->controls["nova_harmony_mix"];
+    if (data_->controls.count("nova_vocoder_mix"))
+      vocoder_mix_control_ = data_->controls["nova_vocoder_mix"];
     // Default FX rack to 0.0 dB unity (sqrt(6400) - 80 = 0 dB) & 1x native rate for bit-exact dry passthrough!
     if (data_->controls.count("volume")) {
       volume_control_ = data_->controls["volume"];
@@ -262,11 +296,13 @@ namespace vital {
     if (data_->controls.count("nova_soft_clip"))
       soft_clip_control_ = data_->controls["nova_soft_clip"];
     static const char* kNovaTriggerNames[kNumNovaAudioTriggers] = {
-      "nova_stutter_mode", "nova_shimmer_mix", "nova_granular_mix",
+      "nova_stutter_mode", "nova_stutter_clean", "nova_shimmer_mix", "nova_granular_mix",
       "nova_tape_warmth", "nova_air_exciter", "nova_soft_clip",
-      "nova_sub_mono_hz", "nova_pocket_hpf_hz", "nova_pump_depth",
-      "nova_output_trim_db", "nova_vocal_pocket_db", "nova_sc_low_db",
-      "nova_formant_shift", "nova_vocoder_mix", "nova_morph_amount"
+      "nova_sub_mono_hz", "nova_pocket_hpf_hz", "nova_pump_depth", "nova_pump_shape",
+      "nova_output_trim_db", "nova_vocal_pocket_db", "nova_sc_low_db", "nova_bus_role",
+      "nova_formant_shift", "nova_vocoder_mix", "nova_morph_amount",
+      "nova_pitch_snap", "nova_pitch_smooth", "nova_vocal_double",
+      "nova_harmony_mix", "nova_midi_vocal_mix", "nova_neural_timbre_mix"
     };
     for (int i = 0; i < kNumNovaAudioTriggers; ++i)
       nova_audio_triggers_[i] = data_->controls.count(kNovaTriggerNames[i]) ? data_->controls[kNovaTriggerNames[i]] : nullptr;
@@ -367,6 +403,8 @@ namespace vital {
 
     if (nova_pitch_)
       nova_pitch_->setSampleRate(sample_rate);
+    if (nova_neural_timbre_)
+      nova_neural_timbre_->setSampleRate(sample_rate);
     upsampler_->setOversampleAmount(oversample);
     modulation_handler_->setOversampleAmount(oversample);
     effect_chain_->setOversampleAmount(oversample);
@@ -380,6 +418,8 @@ namespace vital {
   }
 
   void SoundEngine::notifyWakeFromIdle() {
+    if (nova_neural_timbre_)
+      nova_neural_timbre_->notifyWakeFromIdle();
     if (nova_spectral_morph_)
       nova_spectral_morph_->notifyWakeFromIdle();
     if (nova_studio_fx_)
@@ -402,18 +442,22 @@ namespace vital {
       nova_pitch_->setTelemetry(active);
     if (effect_chain_)
       effect_chain_->setTelemetry(active);
+    if (nova_studio_fx_)
+      nova_studio_fx_->setTelemetry(active);
     if (nova_output_bus_)
       nova_output_bus_->setTelemetry(active);
   }
 
   void SoundEngine::updateBlockTelemetry(const poly_float* audio_in, const poly_float* audio_out, int num_samples,
-                                         bool pitch_ran, bool fx_ran, bool bus_ran) noexcept {
+                                         bool pitch_ran, bool fx_ran, bool studio_ran, bool bus_ran) noexcept {
     if (!status_updates_enabled_ || !fx_telemetry_ || num_samples <= 0)
       return;
 
     if (!pitch_ran) {
       fx_telemetry_->pitch_detected_midi.store(0.0f, std::memory_order_relaxed);
       fx_telemetry_->pitch_error_cents.store(0.0f, std::memory_order_relaxed);
+      fx_telemetry_->pitch_target_midi.store(0.0f, std::memory_order_relaxed);
+      fx_telemetry_->pitch_raw_error_cents.store(0.0f, std::memory_order_relaxed);
       fx_telemetry_->harmony_active_voices.store(0u, std::memory_order_relaxed);
     }
     if (!fx_ran) {
@@ -421,6 +465,7 @@ namespace vital {
       fx_telemetry_->deess_gr_db.store(0.0f, std::memory_order_relaxed);
       fx_telemetry_->expander_gr_db.store(0.0f, std::memory_order_relaxed);
       fx_telemetry_->fx_duck_gr_db.store(0.0f, std::memory_order_relaxed);
+      fx_telemetry_->comp_gr_db.store(0.0f, std::memory_order_relaxed);
     }
     if (!bus_ran) {
       fx_telemetry_->pump_gain_db.store(0.0f, std::memory_order_relaxed);
@@ -463,7 +508,7 @@ namespace vital {
     uint32_t stut_step = 0u;
     if (stutter_mode_control_) {
       int m = static_cast<int>(std::lround(stutter_mode_control_->value()));
-      if (m >= 1 && m <= 5)
+      if ((m >= 1 && m <= 5) || m == NovaStudioFxProcessor::kModeWarp8)
         stut_step = static_cast<uint32_t>(m);
       else if (m == NovaStudioFxProcessor::kModeBeatFlip) {
         stut_step = static_cast<uint32_t>(NovaStudioFxProcessor::kModeBeatFlip);
@@ -475,14 +520,7 @@ namespace vital {
     }
     fx_telemetry_->active_stutter_step.store(stut_step, std::memory_order_relaxed);
 
-    float clip_amt = soft_clip_control_ ? std::clamp(soft_clip_control_->value(), 0.0f, 1.0f) : 0.0f;
-    float clip_gr = 0.0f;
-    if (clip_amt > 0.01f && out_pk > 0.55f) {
-      float drive = 1.0f + 1.8f * clip_amt;
-      float pre = out_pk * drive;
-      if (pre > 0.72f)
-        clip_gr = std::clamp(20.0f * std::log10(pre / std::max(0.1f, std::min(0.966f, out_pk))), 0.0f, 6.0f);
-    }
+    float clip_gr = (studio_ran && nova_studio_fx_) ? nova_studio_fx_->getLastSoftClipGrDb() : 0.0f;
     fx_telemetry_->soft_clip_gr_db.store(clip_gr, std::memory_order_relaxed);
   }
 
@@ -522,14 +560,19 @@ namespace vital {
     }
     had_nova_ctrl_active_ = any_nova_ctrl_active;
 
-    // Auto-publish vocal_mid_env from NOVASynthFX whenever pitch snap or vocal double is active (O(1) cached ptrs!)
+    // Auto-publish vocal_mid_env from NOVASynthFX whenever any vocal processing stage is active (O(1) cached ptrs!)
     if (nova_output_bus_) {
-      float p_snap = pitch_snap_control_ ? pitch_snap_control_->value() : 0.0f;
-      float v_dbl = vocal_double_control_ ? vocal_double_control_->value() : 0.0f;
-      nova_output_bus_->setAutoVocalSource(p_snap > 0.05f || v_dbl > 0.05f);
+      bool vox_auto = (pitch_snap_control_ && pitch_snap_control_->value() > 0.05f) ||
+                      (pitch_smooth_control_ && pitch_smooth_control_->value() > 0.05f) ||
+                      (formant_shift_control_ && std::abs(formant_shift_control_->value()) > 0.25f) ||
+                      (vocal_double_control_ && vocal_double_control_->value() > 0.05f) ||
+                      (harmony_mix_control_ && harmony_mix_control_->value() > 0.05f) ||
+                      (vocoder_mix_control_ && vocoder_mix_control_->value() > 0.05f);
+      nova_output_bus_->setAutoVocalSource(vox_auto);
     }
     bool has_mods = (modulation_processors_.size() > 0);
     bool pitch_on = nova_pitch_ && nova_pitch_->isActive();
+    bool neural_on = nova_neural_timbre_ && nova_neural_timbre_->isActive();
     bool fx_on = effect_chain_ && effect_chain_->hasAnyEffectOn();
     bool morph_on = nova_spectral_morph_ && nova_spectral_morph_->isActive();
     bool studio_on = nova_studio_fx_ && nova_studio_fx_->isActive();
@@ -543,7 +586,9 @@ namespace vital {
                           (!stereo_mode_control_ || stereo_mode_control_->value() < 0.5f);
 
     // Opt 5 — Zero-Copy Bit-Exact Dry Bypass (in live VST3 keep stutter ring pre-buffer warm for 0.0ms instant hold!)
-    if (!has_mods && !pitch_on && !fx_on && !morph_on && !studio_on && !bus_on && stereo_default) {
+    if (!has_mods && !pitch_on && !neural_on && !fx_on && !morph_on && !studio_on && !bus_on && stereo_default) {
+      if (nova_spectral_morph_)
+        nova_spectral_morph_->notifyBypassed();
 #if !HEADLESS
       if (nova_studio_fx_)
         nova_studio_fx_->feedStutterRing(audio_in, num_samples);
@@ -560,7 +605,7 @@ namespace vital {
           out[i] = audio_in[i] * g;
       }
       if (status_updates_enabled_) {
-        updateBlockTelemetry(audio_in, out, num_samples, false, false, false);
+        updateBlockTelemetry(audio_in, out, num_samples, false, false, false, false);
         if (peak_meter_)
           peak_meter_->process(num_samples);
         for (auto& status_source : data_->status_outputs)
@@ -581,6 +626,10 @@ namespace vital {
         nova_pitch_->processWithInput(cur, num_samples);
         cur = nova_pitch_->output()->buffer;
       }
+      if (neural_on) {
+        nova_neural_timbre_->processWithInput(cur, num_samples);
+        cur = nova_neural_timbre_->output()->buffer;
+      }
       if (fx_on) {
         effect_chain_->processWithInput(cur, num_samples);
         cur = effect_chain_->output()->buffer;
@@ -596,6 +645,9 @@ namespace vital {
       if (morph_on) {
         nova_spectral_morph_->processWithInput(cur, num_samples);
         cur = nova_spectral_morph_->output()->buffer;
+      }
+      else if (nova_spectral_morph_) {
+        nova_spectral_morph_->notifyBypassed();
       }
       if (studio_on) {
         nova_studio_fx_->processWithInput(cur, num_samples);
@@ -614,7 +666,7 @@ namespace vital {
         out[i] = utils::clamp(cur[i], lo, hi);
 
       if (status_updates_enabled_) {
-        updateBlockTelemetry(audio_in, out, num_samples, pitch_on, fx_on, bus_on);
+        updateBlockTelemetry(audio_in, out, num_samples, pitch_on, fx_on, studio_on, bus_on);
         if (peak_meter_) {
           peak_meter_->plug(output(), 0);
           peak_meter_->process(num_samples);
@@ -632,11 +684,16 @@ namespace vital {
 
     modulation_handler_->setLegato(legato_->value());
     nova_pitch_->processWithInput(audio_in, num_samples);
-    upsampler_->processWithInput(nova_pitch_->output()->buffer, num_samples);
+    const poly_float* post_pitch = nova_pitch_->output()->buffer;
+    if (nova_neural_timbre_ && nova_neural_timbre_->isActive()) {
+      nova_neural_timbre_->processWithInput(post_pitch, num_samples);
+      post_pitch = nova_neural_timbre_->output()->buffer;
+    }
+    upsampler_->processWithInput(post_pitch, num_samples);
     ProcessorRouter::process(num_samples);
 
     if (status_updates_enabled_) {
-      updateBlockTelemetry(audio_in, output()->buffer, num_samples, true, true, true);
+      updateBlockTelemetry(audio_in, output()->buffer, num_samples, true, true, true, true);
       for (auto& status_source : data_->status_outputs)
         status_source.second->update();
     }
@@ -656,11 +713,15 @@ namespace vital {
   void SoundEngine::setTransport(double ppq_position, bool is_playing) noexcept {
     if (nova_studio_fx_)
       nova_studio_fx_->setTransport(ppq_position, is_playing);
+    if (nova_output_bus_)
+      nova_output_bus_->setTransport(ppq_position, is_playing);
   }
 
   void SoundEngine::allSoundsOff() {
     if (nova_pitch_)
       nova_pitch_->hardReset();
+    if (nova_neural_timbre_)
+      nova_neural_timbre_->hardReset();
     if (nova_spectral_morph_)
       nova_spectral_morph_->hardReset();
     if (nova_studio_fx_)

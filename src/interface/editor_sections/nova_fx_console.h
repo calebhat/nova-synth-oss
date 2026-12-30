@@ -67,24 +67,42 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
   private:
     class PitchTelemetryWell : public OpenGlImageComponent {
       public:
+        static constexpr int kRibbonLen = 48;
+
         PitchTelemetryWell();
-        bool updateFromTelemetry(float detected_midi, float error_cents, uint32_t choir_voices,
-                                 float snap_amt, int key_root, int key_scale,
+        bool updateFromTelemetry(float detected_midi, float target_midi, float raw_error_cents,
+                                 float error_cents, uint32_t choir_voices,
+                                 float snap_amt, int key_root, int key_scale, int note_mask,
                                  float harmony_mix, float vocoder_mix, int vocoder_mode,
                                  uint32_t midi_held_notes);
         void paint(Graphics& g) override;
+        void mouseDown(const MouseEvent& e) override;
+        void setToggleNoteCallback(std::function<void(int)> cb) { on_toggle_note_ = std::move(cb); }
 
       private:
+        struct RibbonSample {
+          bool voiced = false;
+          float raw_ct = 0.0f;
+          float out_ct = 0.0f;
+        };
+
         float detected_midi_ = 0.0f;
+        float target_midi_ = 0.0f;
+        float raw_error_cents_ = 0.0f;
         float error_cents_ = 0.0f;
         uint32_t choir_voices_ = 0u;
         float snap_amt_ = 0.0f;
         int key_root_ = 0;
         int key_scale_ = 0;
+        int note_mask_ = 0;
         float harmony_mix_ = 0.0f;
         float vocoder_mix_ = 0.0f;
         int vocoder_mode_ = 0;
         uint32_t midi_held_notes_ = 0u;
+        std::array<RibbonSample, kRibbonLen> ribbon_{};
+        int ribbon_head_ = 0;
+        bool ribbon_has_voiced_ = false;
+        std::function<void(int)> on_toggle_note_;
     };
 
     class VocalDynamicsOverlay : public OpenGlImageComponent {
@@ -103,7 +121,8 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
       public:
         SpaceTelemetryWell();
         bool updateFromTelemetry(float shimmer, float granular, float duck_gr_db,
-                                 uint32_t stutter_step, float tape, float air);
+                                 uint32_t stutter_step, float tape, float air,
+                                 int morph_source, float morph_amount);
         void paint(Graphics& g) override;
 
       private:
@@ -113,6 +132,8 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
         uint32_t stutter_step_ = 0u;
         float tape_ = 0.0f;
         float air_ = 0.0f;
+        int morph_source_ = 0;
+        float morph_amount_ = 0.0f;
     };
 
     class FlipPadWell : public OpenGlImageComponent {
@@ -182,6 +203,9 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
     void updateCard3FlipVisibility();
     void updatePumpRateSelect();
     void updateRoleAndBypassButtons();
+    bool computeCard1Active() const;
+    bool computeCard2Active() const;
+    bool computeCard3Active() const;
 
     SynthGuiInterface* parent_gui_ = nullptr;
     std::vector<Listener*> listeners_;
@@ -193,6 +217,8 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
     std::unique_ptr<OpenGlToggleButton> vocoder_select_btn_;
     std::unique_ptr<SynthSlider> pitch_snap_;
     std::unique_ptr<SynthSlider> pitch_speed_;
+    std::unique_ptr<SynthSlider> pitch_smooth_;
+    std::unique_ptr<SynthSlider> pitch_humanize_;
     std::unique_ptr<SynthSlider> formant_shift_;
     std::unique_ptr<SynthSlider> pitch_mix_;
     std::unique_ptr<SynthSlider> vocal_double_;
@@ -251,12 +277,14 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
     std::unique_ptr<SynthSlider> vocal_pocket_db_;
     std::unique_ptr<SynthSlider> sub_mono_hz_;
     std::unique_ptr<SynthSlider> pocket_hpf_hz_;
+    std::unique_ptr<SynthSlider> pump_shape_;
     std::unique_ptr<SynthSlider> soft_clip_;
     std::unique_ptr<SynthSlider> output_trim_db_;
 
     int harmony_mode_ = 0;
     int vocoder_mode_ = 0;
     int stutter_mode_ = 0;
+    bool stutter_clean_ = false;
     int morph_source_ = 0;
     int morph_dir_ = 0;
     int morph_res_ = 0;
@@ -266,8 +294,11 @@ class NovaFxConsole : public SynthSection, public EqualizerResponse::Listener {
     int bus_role_ = 0;
     int key_root_ = 0;
     int key_scale_ = 0;
+    int pitch_note_mask_ = 0;
     bool bypassed_ = false;
     bool card1_active_ = false;
+    bool card2_active_ = false;
+    bool card3_active_ = false;
     int telemetry_frame_div_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NovaFxConsole)

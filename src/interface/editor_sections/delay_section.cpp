@@ -27,6 +27,9 @@
 #include "text_selector.h"
 #include "futils.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
   vital::poly_float getValue(const vital::Output* output, Slider* slider) {
     if (slider && !output->owner->enabled())
@@ -323,7 +326,8 @@ void DelaySection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("CUTOFF"), filter_cutoff_.get());
   drawLabelForComponent(g, TRANS("SPREAD"), filter_spread_.get());
   drawLabelForComponent(g, TRANS("MODE"), style_.get(), true);
-  drawLabel(g, TRANS("FREQUENCY"), frequency_bounds, true);
+  bool dual_time = (style_->getValue() != vital::StereoDelay::kMono && aux_tempo_->getWidth() > 0);
+  drawLabel(g, dual_time ? TRANS("TIME   L  |  R") : TRANS("TIME"), frequency_bounds, true);
   drawTempoDivider(g, sync_.get());
   drawTempoDivider(g, aux_sync_.get());
 }

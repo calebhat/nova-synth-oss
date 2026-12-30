@@ -22,8 +22,8 @@
 namespace vital {
 
   DelayModule::DelayModule(const Output* beats_per_second) : SynthModule(0, 1), beats_per_second_(beats_per_second) {
-    int size = kMaxDelayTime * getSampleRate();
-    delay_ = new StereoDelay(size);
+    // Lazy-allocate StereoDelay buffer on enable() (saves 8 MB/instance when delay_on == 0).
+    delay_ = new StereoDelay(0);
     addIdleProcessor(delay_);
   }
 

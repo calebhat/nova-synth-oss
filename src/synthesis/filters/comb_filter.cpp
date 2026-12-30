@@ -89,9 +89,9 @@ namespace vital {
     }
   } // namespace
 
-  CombFilter::CombFilter(int size) : Processor(CombFilter::kNumInputs, 1) {
+  CombFilter::CombFilter(int size) : Processor(CombFilter::kNumInputs, 1), target_size_(std::max(kMinPeriod, size)) {
     feedback_style_ = kComb;
-    memory_ = std::make_unique<Memory>(size);
+    // Lazy-allocate memory_ on first actual CombFilter process (saves 37 MB/instance in FX and non-Comb Synth!).
     feedback_ = 0.0f;
     max_period_ = Memory::kMinPeriod;
     scale_ = 0.0f;
@@ -104,9 +104,10 @@ namespace vital {
     filter2_coefficient_ = 0.0f;
   }
 
-  CombFilter::CombFilter(const CombFilter& other) : Processor(other), SynthFilter(other) {
+  CombFilter::CombFilter(const CombFilter& other) : Processor(other), SynthFilter(other),
+                                                    target_size_(other.target_size_) {
     this->feedback_style_ = other.feedback_style_;
-    this->memory_ = std::make_unique<Memory>(*other.memory_);
+    // Do not clone eager Memory buffer; allocate lazily only if this voice processes Comb.
     this->feedback_ = 0.0f;
     this->max_period_ = Memory::kMinPeriod;
     this->filter_coefficient_ = 0.0f;
@@ -117,15 +118,22 @@ namespace vital {
     this->feedback_filter_.reset(constants::kFullMask);
   }
 
+  void CombFilter::ensureMemory() {
+    if (!memory_)
+      memory_ = std::make_unique<Memory>(std::max(kMinPeriod, target_size_));
+  }
+
   CombFilter::~CombFilter() { }
   
   void CombFilter::reset(poly_mask reset_mask) {
-    mono_float max_period = max_period_[0];
-    for (int i = 1; i < poly_float::kSize; ++i)
-      max_period = utils::max(max_period, max_period_[i]);
+    if (memory_) {
+      mono_float max_period = max_period_[0];
+      for (int i = 1; i < poly_float::kSize; ++i)
+        max_period = utils::max(max_period, max_period_[i]);
 
-    int clear_samples = std::min(memory_->getSize() - 1, ((int)max_period) + 1);
-    memory_->clearMemory(clear_samples, reset_mask);
+      int clear_samples = std::min(memory_->getSize() - 1, ((int)max_period) + 1);
+      memory_->clearMemory(clear_samples, reset_mask);
+    }
 
     scale_ = utils::maskLoad(scale_, 0.0f, reset_mask);
     low_gain_ = utils::maskLoad(low_gain_, 0.0f, reset_mask);
@@ -217,6 +225,9 @@ namespace vital {
   template<poly_float(*tick)(poly_float, Memory*, OnePoleFilter<>&, OnePoleFilter<>&,
                              poly_float, poly_float, poly_float, poly_float, poly_float, poly_float, poly_float)>
   void CombFilter::processFilter(int num_samples) {
+    if (!memory_)
+      ensureMemory();
+
     poly_float current_feedback = feedback_;
     poly_float current_filter_coefficient = filter_coefficient_;
     poly_float current_filter2_coefficient = filter2_coefficient_;

@@ -35,8 +35,13 @@ namespace vital {
 
   template<class MemoryType>
   void Delay<MemoryType>::hardReset() {
-    memory_->clearAll();
+    if (memory_)
+      memory_->clearAll();
 
+    wet_ = 0.0f;
+    dry_ = 0.0f;
+    feedback_ = 0.0f;
+    wet_duck_gain_ = 1.0f;
     filter_gain_ = 0.0f;
     low_pass_.reset(constants::kFullMask);
     high_pass_.reset(constants::kFullMask);
@@ -44,8 +49,26 @@ namespace vital {
   
   template<class MemoryType>
   void Delay<MemoryType>::setMaxSamples(int max_samples) {
+    if (max_samples > pending_max_samples_)
+      pending_max_samples_ = max_samples;
+    // Lazy: do not allocate or grow delay buffer until Delay is actually enabled/allocated.
+    if (!memory_)
+      return;
+    if (memory_->getMaxPeriod() >= max_samples)
+      return;
     memory_ = std::make_unique<MemoryType>(max_samples);
-    period_ = utils::min(period_, max_samples - 1);
+    period_ = utils::min(period_, static_cast<mono_float>(memory_->getMaxPeriod()));
+  }
+
+  template<class MemoryType>
+  void Delay<MemoryType>::ensureAllocated(int min_samples) {
+    int want = std::max({pending_max_samples_, min_samples, 4});
+    if (want > pending_max_samples_)
+      pending_max_samples_ = want;
+    if (memory_ && memory_->getMaxPeriod() >= want)
+      return;
+    memory_ = std::make_unique<MemoryType>(want);
+    period_ = utils::min(period_, static_cast<mono_float>(memory_->getMaxPeriod()));
   }
   
   template<class MemoryType>
@@ -57,6 +80,8 @@ namespace vital {
   template<class MemoryType>
   void Delay<MemoryType>::processWithInput(const poly_float* audio_in, int num_samples) {
     VITAL_ASSERT(checkInputAndOutputSize(num_samples));
+    if (!memory_)
+      ensureAllocated(pending_max_samples_);
 
     poly_float current_wet = wet_;
     poly_float current_dry = dry_;
@@ -76,7 +101,7 @@ namespace vital {
     last_frequency_ = utils::interpolate(target_frequency, last_frequency_, decay);
 
     poly_float wet = utils::clamp(input(kWet)->at(0), 0.0f, 1.0f);
-    wet_ = futils::equalPowerFade(wet);
+    wet_ = futils::equalPowerFade(wet) * wet_duck_gain_;
     dry_ = futils::equalPowerFadeInverse(wet);
     feedback_ = utils::clamp(input(kFeedback)->at(0), -1.0f, 1.0f);
 

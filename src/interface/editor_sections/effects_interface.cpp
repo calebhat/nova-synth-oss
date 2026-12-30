@@ -47,11 +47,13 @@ EffectsInterface::EffectsInterface(const vital::output_map& mono_modulations) : 
   viewport_.addListener(this);
   viewport_.setScrollBarsShown(false, false, true, false);
 
+#if !NOVA_FX_PLUGIN
   nova_pitch_section_ = std::make_unique<NovaPitchSection>("PITCH");
   container_->addSubSection(nova_pitch_section_.get());
 
   nova_studio_fx_section_ = std::make_unique<NovaStudioFxSection>("STUDIO FX");
   container_->addSubSection(nova_studio_fx_section_.get());
+#endif
 
   chorus_section_ = std::make_unique<ChorusSection>("CHORUS", mono_modulations);
   container_->addSubSection(chorus_section_.get());

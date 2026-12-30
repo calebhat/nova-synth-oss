@@ -44,6 +44,9 @@ struct alignas(64) NovaRealtimeInfoSnapshot {
   std::atomic<int> key_scale{0};
   std::atomic<float> nova_pitch_snap{0.0f};
   std::atomic<float> nova_pitch_speed{0.5f};
+  std::atomic<float> nova_pitch_smooth{0.0f};
+  std::atomic<float> nova_pitch_humanize{0.0f};
+  std::atomic<int> nova_pitch_note_mask{0};
   std::atomic<float> nova_pitch_mix{1.0f};
   std::atomic<float> nova_formant_shift{0.0f};
   std::atomic<float> nova_vocal_double{0.0f};
@@ -51,11 +54,20 @@ struct alignas(64) NovaRealtimeInfoSnapshot {
   std::atomic<int> nova_harmony_mode{0};
   std::atomic<float> nova_vocoder_mix{0.0f};
   std::atomic<int> nova_vocoder_mode{0};
+  std::atomic<float> nova_midi_vocal_mix{0.0f};
+  std::atomic<float> nova_midi_vocal_formant{0.0f};
+  std::atomic<float> nova_neural_timbre_mix{0.0f};
+  std::atomic<float> nova_neural_timbre_formant{0.0f};
+  std::atomic<float> nova_neural_timbre_preserve{1.0f};
   std::atomic<float> nova_sub_mono_hz{0.0f};
   std::atomic<float> nova_pocket_hpf_hz{0.0f};
   std::atomic<float> nova_pump_depth{0.0f};
   std::atomic<float> nova_pump_rate{0.0f};
+  std::atomic<float> nova_pump_shape{0.0f};
   std::atomic<float> nova_output_trim_db{0.0f};
+  std::atomic<int> nova_stutter_clean{0};
+  std::atomic<int> nova_comp_stereo_link{0};
+  std::atomic<float> nova_comp_sc_hpf_hz{0.0f};
 };
 
 static_assert(vital::kNumTotalMacros == 8, "NovaRealtimeInfoSnapshot expects 8 macros");
@@ -148,6 +160,9 @@ class SynthPlugin : public SynthBase, public AudioProcessor, public ValueBridge:
       vital::Value* nova_key_scale = nullptr;
       vital::Value* nova_pitch_snap = nullptr;
       vital::Value* nova_pitch_speed = nullptr;
+      vital::Value* nova_pitch_smooth = nullptr;
+      vital::Value* nova_pitch_humanize = nullptr;
+      vital::Value* nova_pitch_note_mask = nullptr;
       vital::Value* nova_pitch_mix = nullptr;
       vital::Value* nova_formant_shift = nullptr;
       vital::Value* nova_vocal_double = nullptr;
@@ -155,11 +170,20 @@ class SynthPlugin : public SynthBase, public AudioProcessor, public ValueBridge:
       vital::Value* nova_harmony_mode = nullptr;
       vital::Value* nova_vocoder_mix = nullptr;
       vital::Value* nova_vocoder_mode = nullptr;
+      vital::Value* nova_midi_vocal_mix = nullptr;
+      vital::Value* nova_midi_vocal_formant = nullptr;
+      vital::Value* nova_neural_timbre_mix = nullptr;
+      vital::Value* nova_neural_timbre_formant = nullptr;
+      vital::Value* nova_neural_timbre_preserve = nullptr;
       vital::Value* nova_sub_mono_hz = nullptr;
       vital::Value* nova_pocket_hpf_hz = nullptr;
       vital::Value* nova_pump_depth = nullptr;
       vital::Value* nova_pump_rate = nullptr;
+      vital::Value* nova_pump_shape = nullptr;
       vital::Value* nova_output_trim_db = nullptr;
+      vital::Value* nova_stutter_clean = nullptr;
+      vital::Value* nova_comp_stereo_link = nullptr;
+      vital::Value* nova_comp_sc_hpf_hz = nullptr;
     };
 
     void applyHostParameterNotifications(const std::vector<std::string>& names);
@@ -171,12 +195,14 @@ class SynthPlugin : public SynthBase, public AudioProcessor, public ValueBridge:
     int audio_hold_samples_;
     int synth_hold_samples_;
     int tail_hold_samples_;
+    int param_wake_samples_{0};
     int sc_kick_bus_hold_samples_;
     int sc_vox_bus_hold_samples_;
     int last_reported_latency_;
     bool was_idle_;
     bool tail_from_audio_;
     bool was_host_playing_{false};
+    std::atomic<bool> wake_requested_{false};
     std::atomic<bool> in_set_state_{false};
     std::shared_ptr<std::atomic<bool>> alive_flag_;
 

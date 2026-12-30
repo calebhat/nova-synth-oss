@@ -59,8 +59,12 @@ namespace vital {
     Value* compressor_high_lower_threshold = createBaseControl("compressor_high_lower_threshold");
 
     Output* compressor_mix = createMonoModControl("compressor_mix");
+    Value* compressor_stereo_link = createBaseControl("nova_comp_stereo_link");
+    Output* compressor_sc_hpf = createMonoModControl("nova_comp_sc_hpf_hz");
 
     compressor_->plug(compressor_mix, MultibandCompressor::kMix);
+    compressor_->plug(compressor_stereo_link, MultibandCompressor::kStereoLink);
+    compressor_->plug(compressor_sc_hpf, MultibandCompressor::kSidechainHpf);
     compressor_->plug(compressor_attack, MultibandCompressor::kAttack);
     compressor_->plug(compressor_release, MultibandCompressor::kRelease);
     compressor_->plug(compressor_low_gain, MultibandCompressor::kLowOutputGain);
@@ -103,5 +107,9 @@ namespace vital {
 
   void CompressorModule::hardReset() {
     compressor_->reset(constants::kFullMask);
+  }
+
+  float CompressorModule::getLastGrDb() const noexcept {
+    return compressor_ ? compressor_->getLastGrDb() : 0.0f;
   }
 } // namespace vital

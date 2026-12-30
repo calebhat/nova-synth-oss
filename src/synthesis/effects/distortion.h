@@ -81,6 +81,10 @@ namespace vital {
 
       static poly_float getDrivenValue(int type, poly_float value, poly_float drive);
 
+      static bool isAdaaType(int type) noexcept {
+        return type >= kSoftClip && type <= kSinFold;
+      }
+
       Distortion();
       virtual ~Distortion() { }
 
@@ -89,12 +93,17 @@ namespace vital {
         return nullptr;
       }
 
+      virtual void hardReset() override;
       virtual void process(int num_samples) override;
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
 
       template<poly_float(*distort)(poly_float, poly_float), poly_float(*scale)(poly_float)>
       void processTimeInvariant(int num_samples, const poly_float* audio_in, const poly_float* drive, 
                                 poly_float* audio_out);
+
+      template<double(*fn)(double), double(*antideriv)(double)>
+      void processAdaa1(int num_samples, const poly_float* audio_in, const poly_float* drive,
+                        bool drive_is_cr, poly_float* audio_out);
 
       void processDownSample(int num_samples, const poly_float* audio_in, const poly_float* drive,
                              poly_float* audio_out);
@@ -103,6 +112,11 @@ namespace vital {
       poly_float last_distorted_value_;
       poly_float current_samples_;
       int type_;
+      bool adaa_primed_;
+      double adaa_prev_u_[2];
+      double adaa_prev_F_[2];
+      double dc_prev_in_[2];
+      double dc_prev_out_[2];
 
       JUCE_LEAK_DETECTOR(Distortion)
   };

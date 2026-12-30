@@ -64,7 +64,7 @@ namespace {
     "WIDE/16V",
     "PUMPING",
     "VOX/FORMANT",
-    "CALEB"
+    "FAVORITES"
   };
 
   Colour stylePillColor(int rank) {
@@ -146,9 +146,8 @@ namespace {
       case 6: return hasAny({"gritty", "growl", "punk", "distort", "bite", "drive", "overdrive", "shout"});
       case 7: return hasAny({"wide", "16v", "supersaw", "chorus", "stereo", "wall"});
       case 8: return hasAny({"pumping", "halftime", "pump", "sidechain", "quarter-pump"});
-      case 9: return hasAny({"key-locked", "formant", "velvet-dbl", "chopper", "vocal", "vox", "caleb-vox"});
-      case 10: return is_favorite || hasAny({"caleb", "caleb-wt", "caleb-vox", "outer dimensions",
-                                             "blood from a stone", "cheerleader", "atlantis", "die for you", "peace"});
+      case 9: return hasAny({"key-locked", "formant", "velvet-dbl", "chopper", "vocal", "vox", "custom-vox"});
+      case 10: return is_favorite || hasAny({"custom", "custom-wt", "custom-vox", "signature"});
       default: return true;
     }
   }
@@ -190,13 +189,16 @@ void PresetList::paintBackground(Graphics& g) {
   g.setColour(findColour(Skin::kWidgetBackground, true));
   g.fillRoundedRectangle(getLocalBounds().toFloat(), findValue(Skin::kBodyRounding));
 
-  int star_width = kStarWidthPercent * getWidth();
-  int name_width = kNameWidthPercent * getWidth();
-  int style_width = kStyleWidthPercent * getWidth();
-  int tags_width = kTagsWidthPercent * getWidth();
-  int date_width = kDateWidthPercent * getWidth();
+  int scroll_reserve = static_cast<int>(std::round(15.0f * getSizeRatio())) +
+                       std::max(2, static_cast<int>(std::round(4.0f * getSizeRatio())));
+  int content_w = std::max(1, getWidth() - scroll_reserve);
+  int star_width = static_cast<int>(kStarWidthPercent * content_w);
+  int name_width = static_cast<int>(kNameWidthPercent * content_w);
+  int style_width = static_cast<int>(kStyleWidthPercent * content_w);
+  int tags_width = static_cast<int>(kTagsWidthPercent * content_w);
+  int date_width = static_cast<int>(kDateWidthPercent * content_w);
   int row_height = getRowHeight();
-  int text_padding = row_height / 2;
+  int text_padding = std::max(4, row_height / 3);
 
   g.saveState();
   g.setColour(findColour(Skin::kBody, true));
@@ -231,14 +233,14 @@ void PresetList::paintBackground(Graphics& g) {
 
   setColColor(kName);
   g.drawText(colLabel(kName, "Name"), text_padding + star_width, 0, name_width - text_padding, title_width, Justification::centredLeft);
-  int style_x = star_width + name_width + text_padding;
+  int style_x = star_width + name_width + text_padding / 2;
   setColColor(kStyle);
   g.drawText(colLabel(kStyle, "Type"), style_x, 0, style_width - text_padding, title_width, Justification::centredLeft);
-  int tags_x = star_width + name_width + style_width + text_padding;
+  int tags_x = star_width + name_width + style_width + text_padding / 2;
   setColColor(kTags);
   g.drawText(colLabel(kTags, "Tags"), tags_x, 0, tags_width - text_padding, title_width, Justification::centredLeft);
   setColColor(kDate);
-  g.drawText(colLabel(kDate, "Date"), getWidth() - date_width, 0, date_width - text_padding, title_width, Justification::centredRight);
+  g.drawText(colLabel(kDate, "Date"), content_w - date_width, 0, std::max(10, date_width - text_padding), title_width, Justification::centredRight);
 
   paintBorder(g);
   setWantsKeyboardFocus(true);
@@ -331,7 +333,7 @@ void PresetList::respondToMenuCallback(int result) {
     rename_editor_->setColour(TextEditor::textColourId, findColour(Skin::kBodyText, true));
     rename_editor_->setColour(TextEditor::highlightedTextColourId, findColour(Skin::kBodyText, true));
     rename_editor_->setColour(TextEditor::highlightColourId, findColour(Skin::kTextEditorSelection, true));
-    rename_editor_->setText(renaming_preset_.getFileNameWithoutExtension());
+    rename_editor_->setText(NovaType::ascii(LoadSave::stripStarPrefix(renaming_preset_.getFileNameWithoutExtension())));
     rename_editor_->setVisible(true);
     rename_editor_->grabKeyboardFocus();
     rename_editor_->selectAll();
@@ -366,12 +368,15 @@ void PresetList::leftClick(const MouseEvent& e) {
   float click_y_position = e.position.y;
   float click_x_position = e.position.x;
   int row = getRowFromPosition(click_y_position);
-  int star_right = kStarWidthPercent * getWidth();
+  int scroll_reserve = static_cast<int>(std::round(15.0f * getSizeRatio())) +
+                       std::max(2, static_cast<int>(std::round(4.0f * getSizeRatio())));
+  int content_w = std::max(1, getWidth() - scroll_reserve);
+  int star_right = static_cast<int>(kStarWidthPercent * content_w);
 
   if (click_y_position <= title_width) {
-    int name_right = star_right + kNameWidthPercent * getWidth();
-    int style_right = name_right + kStyleWidthPercent * getWidth();
-    int tags_right = style_right + kTagsWidthPercent * getWidth();
+    int name_right = star_right + static_cast<int>(kNameWidthPercent * content_w);
+    int style_right = name_right + static_cast<int>(kStyleWidthPercent * content_w);
+    int tags_right = style_right + static_cast<int>(kTagsWidthPercent * content_w);
     Column clicked_column;
 
     if (click_x_position < star_right)
@@ -457,14 +462,17 @@ void PresetList::setScrollBarRange() {
 }
 
 void PresetList::finishRename() {
-  String text = rename_editor_->getText();
+  String text = LoadSave::stripStarPrefix(rename_editor_->getText()).trim();
   rename_editor_->setVisible(false);
-  if (text.trim().isEmpty() || !renaming_preset_.exists())
+  if (text.isEmpty() || !renaming_preset_.exists())
     return;
 
+  bool had_star = renaming_preset_.getFileNameWithoutExtension().containsChar(0x2605);
+  String final_name = had_star ? (String::fromUTF8("\xe2\x98\x85 ") + text) : text;
   File parent = renaming_preset_.getParentDirectory();
-  File new_file = parent.getChildFile(text + renaming_preset_.getFileExtension());
-  renaming_preset_.moveFileTo(new_file);
+  File new_file = parent.getChildFile(final_name + renaming_preset_.getFileExtension());
+  if (new_file != renaming_preset_)
+    renaming_preset_.moveFileTo(new_file);
   renaming_preset_ = File();
 
   reloadPresets();
@@ -608,28 +616,31 @@ void PresetList::viewPositionChanged() {
 }
 
 void PresetList::loadBrowserCache(int start_index, int end_index) {
-  int mult = getPixelMultiple();
+  int mult = std::max(1, getPixelMultiple());
   int row_height = getRowHeight() * mult;
   int image_width = getWidth() * mult;
   if (row_height <= 2 || image_width <= 4)
     return;
 
-  int text_padding = std::max(4, row_height / 3);
-  int star_width = static_cast<int>(kStarWidthPercent * image_width);
+  int scroll_reserve = (static_cast<int>(std::round(15.0f * getSizeRatio())) +
+                        std::max(2, static_cast<int>(std::round(4.0f * getSizeRatio())))) * mult;
+  int content_w = std::max(1, image_width - scroll_reserve);
+  int text_padding = std::max(4 * mult, row_height / 3);
+  int star_width = static_cast<int>(kStarWidthPercent * content_w);
   int name_x = star_width + text_padding;
-  int name_width = static_cast<int>(kNameWidthPercent * image_width);
+  int name_width = static_cast<int>(kNameWidthPercent * content_w);
   int style_x = star_width + name_width + text_padding / 2;
-  int style_width = static_cast<int>(kStyleWidthPercent * image_width);
+  int style_width = static_cast<int>(kStyleWidthPercent * content_w);
   int tags_x = star_width + name_width + style_width + text_padding / 2;
-  int tags_width = static_cast<int>(kTagsWidthPercent * image_width);
-  int date_width = static_cast<int>(kDateWidthPercent * image_width);
-  int date_x = image_width - date_width;
+  int tags_width = static_cast<int>(kTagsWidthPercent * content_w);
+  int date_width = static_cast<int>(kDateWidthPercent * content_w);
+  int date_x = content_w - date_width;
 
   end_index = std::min(static_cast<int>(filtered_presets_.size()), end_index);
   Font name_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.48f);
-  Font pill_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.40f);
-  Font tag_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.37f);
-  Font date_font = Fonts::instance()->proportional_light().withPointHeight(row_height * 0.42f);
+  Font pill_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.43f);
+  Font tag_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.41f);
+  Font date_font = Fonts::instance()->proportional_regular().withPointHeight(row_height * 0.42f);
 
   Path star = Paths::star();
   float star_draw_width = row_height * 0.68f;
@@ -640,7 +651,7 @@ void PresetList::loadBrowserCache(int start_index, int end_index) {
 
   Colour text_color = findColour(Skin::kBodyText, true);
   Colour label_color = findColour(Skin::kLabelText, true);
-  Colour tertiary_color = findColour(Skin::kTertiaryText, true);
+  Colour date_color = label_color.interpolatedWith(Colours::white, 0.22f);
   Colour star_unselected = label_color.withMultipliedAlpha(0.45f);
   Colour star_selected = Colour(0xff00e5ff);
 
@@ -719,8 +730,8 @@ void PresetList::loadBrowserCache(int start_index, int end_index) {
                  Justification::centredLeft, true);
     }
 
-    // 4. Tertiary Date
-    g.setColour(tertiary_color);
+    // 4. Readable Muted Date (cleanly left of scrollbar)
+    g.setColour(date_color);
     g.setFont(date_font);
     g.drawText(date, date_x, 0, std::max(10, date_width - text_padding), row_height, Justification::centredRight, true);
 
@@ -919,7 +930,9 @@ void PresetBrowser::paintBackground(Graphics& g) {
 
   if (comments_) {
     g.setColour(findColour(Skin::kWellBackground, true));
-    g.fillRoundedRectangle(comments_->getBounds().expanded(6, 4).toFloat(),
+    int exp_x = std::max(3, static_cast<int>(std::round(6.0f * size_ratio_)));
+    int exp_y = std::max(2, static_cast<int>(std::round(4.0f * size_ratio_)));
+    g.fillRoundedRectangle(comments_->getBounds().expanded(exp_x, exp_y).toFloat(),
                            findValue(Skin::kWellRounding));
   }
 
@@ -960,7 +973,8 @@ void PresetBrowser::resized() {
     comments_->setColour(TextEditor::highlightColourId, findColour(Skin::kTextEditorSelection, true));
   }
 
-  int padding = findValue(Skin::kLargePadding);
+  int padding = std::max(static_cast<int>(std::round(12.0f * size_ratio_)),
+                         static_cast<int>(findValue(Skin::kLargePadding)));
   int preset_list_width = getWidth() * kBrowseWidthRatio;
   preset_list_->setBounds(getWidth() - preset_list_width - padding, 0, preset_list_width, getHeight());
   if (isVisible())
@@ -982,14 +996,17 @@ void PresetBrowser::resized() {
   preset_text_->setBounds(text_x, name_y - middle_padding, text_width, name_height + 2 * middle_padding);
   author_text_->setTextSize(author_height);
 #if !NOVA_FX_PLUGIN
-  int auto_w = static_cast<int>(46 * size_ratio_);
-  int play_w = static_cast<int>(60 * size_ratio_);
-  int aud_gap = static_cast<int>(4 * size_ratio_);
-  int aud_h = std::max(18, static_cast<int>(22 * size_ratio_));
+  int auto_w = std::max(40, static_cast<int>(std::round(52.0f * size_ratio_)));
+  int play_w = std::max(50, static_cast<int>(std::round(66.0f * size_ratio_)));
+  int aud_gap = std::max(4, static_cast<int>(std::round(6.0f * size_ratio_)));
+  int aud_h = std::max(20, static_cast<int>(std::round(24.0f * size_ratio_)));
   int aud_y = author_y + (author_height + 2 * middle_padding - aud_h) / 2;
   int right_edge = text_x + text_width;
+  float aud_font = std::max(8.5f, std::round(10.5f * size_ratio_));
   auto_audition_btn_->setBounds(right_edge - auto_w, aud_y, auto_w, aud_h);
+  auto_audition_btn_->getGlComponent()->text().setTextSize(aud_font);
   audition_btn_->setBounds(right_edge - auto_w - aud_gap - play_w, aud_y, play_w, aud_h);
+  audition_btn_->getGlComponent()->text().setTextSize(aud_font);
   author_text_->setBounds(text_x, author_y, std::max(48, text_width - play_w - auto_w - 2 * aud_gap),
                           author_height + 2 * middle_padding);
   updateAuditionButtons();
@@ -1023,10 +1040,13 @@ void PresetBrowser::resized() {
 
   // Compact 3-row strip: Row 0 = 4 Section chips (VERSE|BUILD|DROP|FILL/WUB),
   // Row 1 = 4 Vibe chips, Row 2 = 3 Vibe chips
-  int vibe_y = style_filter_y + 3 * style_button_height + 2 * widget_margin + static_cast<int>(6 * size_ratio_);
-  int vibe_h = std::max(17, static_cast<int>(style_button_height * 0.78f));
-  int vibe_gap = std::max(3, widget_margin / 2);
+  int vibe_y = style_filter_y + 3 * style_button_height + 2 * widget_margin + static_cast<int>(std::round(8.0f * size_ratio_));
+  int vibe_h = std::max(16, static_cast<int>(std::round(std::max(style_button_height * 0.90f, 22.0f * size_ratio_))));
+  int vibe_gap = std::max(4, static_cast<int>(std::round(5.0f * size_ratio_)));
   int vibe_total_w = text_width + vibe_gap;
+  float chip_font = std::max(8.0f * size_ratio_, std::min(11.0f * size_ratio_, vibe_h * 0.46f));
+  if (size_ratio_ >= 0.95f)
+    chip_font = std::max(9.5f, chip_font);
   for (int i = 0; i < kNumVibeChips; ++i) {
     int row = (i < 4) ? 0 : (i < 8 ? 1 : 2);
     int cols_in_row = (row < 2) ? 4 : 3;
@@ -1034,7 +1054,15 @@ void PresetBrowser::resized() {
     int vx = style_filter_x + (vibe_total_w * col) / cols_in_row;
     int vnext = style_filter_x + (vibe_total_w * (col + 1)) / cols_in_row;
     int vy = vibe_y + row * (vibe_h + vibe_gap);
-    vibe_buttons_[i]->setBounds(vx, vy, std::max(32, vnext - vx - vibe_gap), vibe_h);
+    int vw = std::max(32, vnext - vx - vibe_gap);
+    vibe_buttons_[i]->setBounds(vx, vy, vw, vibe_h);
+    float fitted_font = chip_font;
+    Font probe = Fonts::instance()->proportional_regular().withPointHeight(chip_font);
+    float label_w = probe.getStringWidthFloat(String::fromUTF8(kVibeChipLabels[i]));
+    float max_label_w = std::max(20.0f, static_cast<float>(vw) - 6.0f * size_ratio_);
+    if (label_w > max_label_w && label_w > 1.0f)
+      fitted_font = std::max(6.5f * size_ratio_, chip_font * (max_label_w / label_w));
+    vibe_buttons_[i]->getGlComponent()->text().setTextSize(fitted_font);
     vibe_buttons_[i]->getGlComponent()->setColors();
   }
 

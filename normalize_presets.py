@@ -108,7 +108,7 @@ CURATED_OVERRIDES: dict[str, tuple[str, str, str]] = {
     "blood-from-a-stone-chords.novasynth": ("Blood From A Stone - Dark Velvet Chords", "Pad", "drop"),
     "blood-from-a-stone-lead.novasynth": ("Blood From A Stone - Glass Pluck Lead", "Pluck / Keys", "drop"),
     "blood-from-a-stone-vox-synth.novasynth": ("Blood From A Stone - Velvet Vocal Chop", "Vocal Chop", "drop"),
-    "caleb-vocal-chop-lead.novasynth": ("Caleb Vocal Chop Lead", "Vocal Chop", "drop"),
+    "vocal-chop-lead.novasynth": ("Vocal Chop Lead", "Vocal Chop", "drop"),
     "dark-velvet-pad.novasynth": ("Dark Velvet Pad", "Pad", "verse"),
     "dubstep-growl-sub.novasynth": ("Dubstep Growl Sub", "Bass / Sub", "drop"),
     "glitch-pluck.novasynth": ("Glitch Hyperpop Pluck", "Pluck / Keys", "drop"),
@@ -263,13 +263,13 @@ def infer_sonic_tags(patch: dict[str, Any], style: str, section: str, path: Path
         add("velvet")
 
     for wt in (s.get("wavetables") or []):
-        if isinstance(wt, dict) and any(k in str(wt.get("name", "")).lower() for k in ("caleb", "fried", "nova")):
-            add("caleb-wt")
+        if isinstance(wt, dict) and any(k in str(wt.get("name", "")).lower() for k in ("custom", "fried", "nova")):
+            add("custom-wt")
             break
 
     hint = f"{path.name} {patch.get('preset_name', '')} {patch.get('comments', '')}".lower()
-    if "caleb" in hint and ("vox" in hint or "vocal" in hint):
-        add("caleb-vox")
+    if "custom" in hint and ("vox" in hint or "vocal" in hint):
+        add("custom-vox")
     if "velvet" in hint:
         add("velvet")
     if "shimmer" in hint or "air" in hint:

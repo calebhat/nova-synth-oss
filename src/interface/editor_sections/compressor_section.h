@@ -35,14 +35,18 @@ class CompressorSection : public SynthSection {
     void setAllValues(vital::control_map& controls) override;
     void setActive(bool active) override;
     void sliderValueChanged(Slider* changed_slider) override;
+    void buttonClicked(Button* clicked_button) override;
 
   private:
     void setCompressorActiveBands();
+    void updateStereoLinkButton();
 
     std::unique_ptr<SynthButton> on_;
     std::unique_ptr<SynthSlider> mix_;
     std::unique_ptr<SynthSlider> attack_;
     std::unique_ptr<SynthSlider> release_;
+    std::unique_ptr<SynthSlider> sc_hpf_;
+    std::unique_ptr<SynthButton> stereo_link_;
     std::unique_ptr<SynthSlider> low_gain_;
     std::unique_ptr<SynthSlider> band_gain_;
     std::unique_ptr<SynthSlider> high_gain_;

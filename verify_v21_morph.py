@@ -40,7 +40,7 @@ WORKDIR = Path(__file__).resolve().parent.parent.parent
 HEADLESS = WORKDIR / "bin" / "nova-synth-headless"
 FX_HEADLESS = WORKDIR / "bin" / "nova-synth-fx-headless"
 MORPH_CLI = WORKDIR / "bin" / "nova-morph"
-NOVA_CALEB = Path.home() / "Bitwig Studio" / "Library" / "Presets" / "NOVA-User"
+NOVA_USER = Path.home() / "Bitwig Studio" / "Library" / "Presets" / "NOVA-User"
 
 
 def spectral_centroid_hz(stereo: np.ndarray, sr: int = SR) -> float:
@@ -177,8 +177,8 @@ def suite_2_realtime_morph(td: Path, wavs: dict[str, Path]) -> dict:
     assert c_syn_voc < c_syn_dry - 80.0, f"Synth vocoder did not darken toward dark vocal guide ({c_syn_dry:.1f} -> {c_syn_voc:.1f})"
 
     # C. Internal Sample Guide (source=2), Spectral Freeze (source=3), and Mono-Sub Phase Gate (60 Hz sub)
-    smp_patch = NOVA_CALEB / "NOVA-Synth-Patches" / "internal-sample-morph-pad.novasynth"
-    frz_patch = NOVA_CALEB / "NOVA-Synth-Patches" / "frozen-vowel-formant-lead.novasynth"
+    smp_patch = NOVA_USER / "NOVA-Synth-Patches" / "internal-sample-morph-pad.novasynth"
+    frz_patch = NOVA_USER / "NOVA-Synth-Patches" / "frozen-vowel-formant-lead.novasynth"
     smp_wav = td / "syn_sample_guide.wav"
     smp_dry_wav = td / "syn_sample_guide_dry.wav"
     frz_wav = td / "syn_freeze.wav"
@@ -326,20 +326,20 @@ def suite_4_workflows(td: Path, wavs: dict[str, Path]) -> dict:
 
 def suite_5_presets() -> dict:
     expected = [
-        NOVA_CALEB / "NOVA-Synth-FX" / "spectral-vocal-pad-morph.novasynthfx",
-        NOVA_CALEB / "NOVA-Synth-FX" / "frozen-formant-halo.novasynthfx",
-        NOVA_CALEB / "NOVA-Synth-FX" / "live-vocoder-pad-fx.novasynthfx",
-        NOVA_CALEB / "NOVA-Synth-Patches" / "velvet-vocal-pad-vocoder.novasynth",
-        NOVA_CALEB / "NOVA-Synth-Patches" / "glassy-vox-shaped-supersaw.novasynth",
-        NOVA_CALEB / "NOVA-Synth-Patches" / "internal-sample-morph-pad.novasynth",
-        NOVA_CALEB / "NOVA-Synth-Patches" / "frozen-vowel-formant-lead.novasynth",
-        NOVA_CALEB / "06-Vocal-Chains-and-Chops" / "★ Spectral Vocal-Pad Morph.bwpreset",
-        NOVA_CALEB / "06-Vocal-Chains-and-Chops" / "★ Frozen Formant Halo.bwpreset",
-        NOVA_CALEB / "07-FX-and-Sidechain-Racks" / "★ Live Vocoder Pad FX.bwpreset",
-        NOVA_CALEB / "03-Pads-and-Supersaws" / "★ Velvet Vocal Pad Vocoder.bwpreset",
-        NOVA_CALEB / "03-Pads-and-Supersaws" / "★ Glassy Vox-Shaped Supersaw.bwpreset",
-        NOVA_CALEB / "03-Pads-and-Supersaws" / "★ Internal Sample Morph Pad.bwpreset",
-        NOVA_CALEB / "05-Plucks-and-Leads" / "★ Frozen Vowel Formant Lead.bwpreset",
+        NOVA_USER / "NOVA-Synth-FX" / "spectral-vocal-pad-morph.novasynthfx",
+        NOVA_USER / "NOVA-Synth-FX" / "frozen-formant-halo.novasynthfx",
+        NOVA_USER / "NOVA-Synth-FX" / "live-vocoder-pad-fx.novasynthfx",
+        NOVA_USER / "NOVA-Synth-Patches" / "velvet-vocal-pad-vocoder.novasynth",
+        NOVA_USER / "NOVA-Synth-Patches" / "glassy-vox-shaped-supersaw.novasynth",
+        NOVA_USER / "NOVA-Synth-Patches" / "internal-sample-morph-pad.novasynth",
+        NOVA_USER / "NOVA-Synth-Patches" / "frozen-vowel-formant-lead.novasynth",
+        NOVA_USER / "06-Vocal-Chains-and-Chops" / "★ Spectral Vocal-Pad Morph.bwpreset",
+        NOVA_USER / "06-Vocal-Chains-and-Chops" / "★ Frozen Formant Halo.bwpreset",
+        NOVA_USER / "07-FX-and-Sidechain-Racks" / "★ Live Vocoder Pad FX.bwpreset",
+        NOVA_USER / "03-Pads-and-Supersaws" / "★ Velvet Vocal Pad Vocoder.bwpreset",
+        NOVA_USER / "03-Pads-and-Supersaws" / "★ Glassy Vox-Shaped Supersaw.bwpreset",
+        NOVA_USER / "03-Pads-and-Supersaws" / "★ Internal Sample Morph Pad.bwpreset",
+        NOVA_USER / "05-Plucks-and-Leads" / "★ Frozen Vowel Formant Lead.bwpreset",
     ]
     missing = [str(p) for p in expected if not p.is_file()]
     assert not missing, f"Missing seeded v2.1 presets: {missing}"

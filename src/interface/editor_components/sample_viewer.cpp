@@ -38,14 +38,18 @@ void SampleViewer::SliceMarkerOverlay::paint(Graphics& g) {
 
   float w = static_cast<float>(getWidth());
   float h = static_cast<float>(getHeight());
+  float r = 1.0f;
+  if (SynthSection* sec = findParentComponentOfClass<SynthSection>())
+    r = std::clamp(sec->getSizeRatio(), 0.52f, 3.0f);
   double span = std::max(1.0 / SampleViewer::kMaxZoom, view_end_ - view_start_);
   bool is_zoomed = span < 0.998;
 
-  int minimap_h = drawer_expanded_ ? SampleViewer::kMinimapHeight : 0;
-  int ribbon_h = (drawer_expanded_ && chop_mode_ > 0) ? SampleViewer::kKeyRibbonHeight : 0;
+  int minimap_h = drawer_expanded_ ? std::max(12, static_cast<int>(std::round(SampleViewer::kMinimapHeight * r))) : 0;
+  int ribbon_h = (drawer_expanded_ && chop_mode_ > 0)
+                     ? std::max(11, static_cast<int>(std::round(SampleViewer::kKeyRibbonHeight * r))) : 0;
   float draw_h = drawer_expanded_
-                     ? std::max(24.0f, h - static_cast<float>(minimap_h + ribbon_h))
-                     : (is_zoomed ? std::max(16.0f, h - 7.0f) : h);
+                     ? std::max(16.0f, h - static_cast<float>(minimap_h + ribbon_h))
+                     : (is_zoomed ? std::max(12.0f, h - 7.0f * r) : h);
 
   auto toX = [&](int samp) -> float {
     double norm = static_cast<double>(samp) / static_cast<double>(orig_len);
@@ -85,7 +89,7 @@ void SampleViewer::SliceMarkerOverlay::paint(Graphics& g) {
     }
 
     // 2. Active slice boundaries, selected slice tint, and top grab flags
-    Font label_font = NovaType::paramLabel(drawer_expanded_ ? 10.0f : 9.5f);
+    Font label_font = NovaType::paramLabel((drawer_expanded_ ? 10.0f : 9.5f) * r);
     g.setFont(label_font);
 
     float last_label_x = -1000.0f;
@@ -134,9 +138,9 @@ void SampleViewer::SliceMarkerOverlay::paint(Graphics& g) {
           g.drawVerticalLine(static_cast<int>(std::round(x)), 0.0f, draw_h);
         }
 
-        // Top 9x9 triangular grab flag
+        // Top triangular grab flag
         Path flag;
-        float flag_sz = drawer_expanded_ ? 9.5f : 7.0f;
+        float flag_sz = (drawer_expanded_ ? 9.5f : 7.0f) * r;
         flag.addTriangle(x, 0.0f, x + flag_sz, 0.0f, x, flag_sz);
         g.setColour(stem_col);
         g.fillPath(flag);
@@ -202,7 +206,7 @@ void SampleViewer::SliceMarkerOverlay::paint(Graphics& g) {
     g.setColour(Colour(0x22ffffff));
     g.drawHorizontalLine(static_cast<int>(std::round(ry)), 0.0f, w);
 
-    Font key_font = NovaType::paramLabel(9.5f);
+    Font key_font = NovaType::paramLabel(9.5f * r);
     g.setFont(key_font);
 
     for (size_t i = 0; i < slices.size(); ++i) {
@@ -310,17 +314,17 @@ void SampleViewer::SliceMarkerOverlay::paint(Graphics& g) {
     g.setColour(Colour(0xd800e5ff));
     g.fillRoundedRectangle(thumb_x, sb_y + 1.0f, thumb_w, 4.5f, 2.0f);
 
-    int bw = 34;
-    int bh = 13;
-    int bx = getWidth() - bw - 3;
-    int by = getHeight() - bh - 9;
+    int bw = std::max(20, static_cast<int>(std::round(34.0f * r)));
+    int bh = std::max(9, static_cast<int>(std::round(13.0f * r)));
+    int bx = getWidth() - bw - std::max(2, static_cast<int>(std::round(3.0f * r)));
+    int by = getHeight() - bh - std::max(5, static_cast<int>(std::round(9.0f * r)));
     double zoom_x = 1.0 / span;
     String ztxt = (zoom_x >= 10.0) ? (String(static_cast<int>(std::round(zoom_x))) + "x") : (String(zoom_x, 1) + "x");
     g.setColour(Colour(0xdd0b0e14));
-    g.fillRoundedRectangle(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw), static_cast<float>(bh), 3.0f);
+    g.fillRoundedRectangle(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw), static_cast<float>(bh), 3.0f * r);
     g.setColour(Colour(0xaa00e5ff));
-    g.drawRoundedRectangle(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw), static_cast<float>(bh), 3.0f, 1.0f);
-    g.setFont(NovaType::paramLabel(9.0f));
+    g.drawRoundedRectangle(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw), static_cast<float>(bh), 3.0f * r, 1.0f);
+    g.setFont(NovaType::paramLabel(9.0f * r));
     g.setColour(Colour(0xff00e5ff));
     g.drawText(ztxt, bx, by, bw, bh, Justification::centred, false);
   }
@@ -362,23 +366,36 @@ SampleViewer::~SampleViewer() {
 
 float SampleViewer::getWaveformDrawHeight() const {
   float h = static_cast<float>(getHeight());
+  float r = 1.0f;
+  if (const SynthSection* sec = findParentComponentOfClass<SynthSection>())
+    r = std::clamp(sec->getSizeRatio(), 0.52f, 3.0f);
   if (drawer_expanded_) {
-    int ribbon = (chop_mode_ > 0) ? kKeyRibbonHeight : 0;
-    return std::max(24.0f, h - static_cast<float>(kMinimapHeight + ribbon));
+    int mm = std::max(12, static_cast<int>(std::round(kMinimapHeight * r)));
+    int ribbon = (chop_mode_ > 0) ? std::max(11, static_cast<int>(std::round(kKeyRibbonHeight * r))) : 0;
+    return std::max(16.0f, h - static_cast<float>(mm + ribbon));
   }
   bool is_zoomed = (view_end_ - view_start_) < 0.998;
-  return is_zoomed ? std::max(16.0f, h - 7.0f) : std::max(8.0f, h);
+  return is_zoomed ? std::max(12.0f, h - 7.0f * r) : std::max(8.0f, h);
 }
 
 bool SampleViewer::isInMinimap(int y_px) const {
-  return drawer_expanded_ && y_px >= (getHeight() - kMinimapHeight);
+  float r = 1.0f;
+  if (const SynthSection* sec = findParentComponentOfClass<SynthSection>())
+    r = std::clamp(sec->getSizeRatio(), 0.52f, 3.0f);
+  int mm = std::max(12, static_cast<int>(std::round(kMinimapHeight * r)));
+  return drawer_expanded_ && y_px >= (getHeight() - mm);
 }
 
 bool SampleViewer::isInKeyRibbon(int y_px) const {
   if (!drawer_expanded_ || chop_mode_ <= 0)
     return false;
-  int minimap_top = getHeight() - kMinimapHeight;
-  int ribbon_top = minimap_top - kKeyRibbonHeight;
+  float r = 1.0f;
+  if (const SynthSection* sec = findParentComponentOfClass<SynthSection>())
+    r = std::clamp(sec->getSizeRatio(), 0.52f, 3.0f);
+  int mm = std::max(12, static_cast<int>(std::round(kMinimapHeight * r)));
+  int rb = std::max(11, static_cast<int>(std::round(kKeyRibbonHeight * r)));
+  int minimap_top = getHeight() - mm;
+  int ribbon_top = minimap_top - rb;
   return y_px >= ribbon_top && y_px < minimap_top;
 }
 
@@ -474,9 +491,13 @@ void SampleViewer::redrawSlices() {
 Rectangle<int> SampleViewer::getResetBadgeRect() const {
   if (drawer_expanded_)
     return Rectangle<int>();
-  int bw = 34;
-  int bh = 13;
-  return Rectangle<int>(getWidth() - bw - 3, getHeight() - bh - 9, bw, bh);
+  float r = 1.0f;
+  if (const SynthSection* sec = findParentComponentOfClass<SynthSection>())
+    r = std::clamp(sec->getSizeRatio(), 0.52f, 3.0f);
+  int bw = std::max(20, static_cast<int>(std::round(34.0f * r)));
+  int bh = std::max(9, static_cast<int>(std::round(13.0f * r)));
+  return Rectangle<int>(getWidth() - bw - std::max(2, static_cast<int>(std::round(3.0f * r))),
+                        getHeight() - bh - std::max(5, static_cast<int>(std::round(9.0f * r))), bw, bh);
 }
 
 bool SampleViewer::isInScrollbar(int y_px) const {

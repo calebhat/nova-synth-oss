@@ -417,22 +417,29 @@ void EqualizerResponse::updateReadoutBadge(bool force) {
   String tail_str = mode_tag ? String(mode_tag) : (gain_s ? formatEqGainDb(static_cast<float>(gain_s->getValue())) : String());
   String text = String(band_label) + "  " + freq_str + (tail_str.isNotEmpty() ? ("  " + tail_str) : String());
 
-  int badge_h = std::clamp(static_cast<int>(getHeight() * 0.17f), 20, 26);
-  int badge_w = std::clamp(static_cast<int>(text.length() * (badge_h * 0.36f) + 20.0f), 116, std::max(116, getWidth() - 12));
+  int pad = std::clamp(static_cast<int>(std::round(getHeight() * 0.035f)), 3, 6);
+  int badge_h = std::clamp(static_cast<int>(std::round(getHeight() * 0.135f)), 11, 24);
+  float badge_font_h = std::clamp(std::max(6.0f, badge_h - 2.0f) * 0.58f, 6.5f, 18.0f);
+  float measured_w = Fonts::instance()->proportional_regular().withPointHeight(badge_font_h).getStringWidthFloat(text);
+  int badge_pad = std::max(8, static_cast<int>(std::round(badge_h * 0.65f)));
+  int max_badge_w = std::max(32, getWidth() - 2 * pad);
+  int min_badge_w = std::min(max_badge_w, std::max(44, static_cast<int>(std::round(badge_h * 3.0f))));
+  int badge_w = std::clamp(static_cast<int>(std::ceil(measured_w)) + badge_pad, min_badge_w, max_badge_w);
 
-  int bx = 6;
-  int by = 6;
+  int bx = pad;
+  int by = pad;
   if (is_dragging || hovered_band_ >= 0) {
     // Track right above the hovered/dragged EQ handle (clamped inside the graph)
-    bx = std::clamp(static_cast<int>(std::round(pt.x)) - badge_w / 2, 6, std::max(6, getWidth() - badge_w - 6));
-    by = static_cast<int>(std::round(pt.y)) - badge_h - 14;
-    if (by < 6)
-      by = std::min(getHeight() - badge_h - 6, static_cast<int>(std::round(pt.y)) + 16);
+    int offset = std::max(6, static_cast<int>(std::round(badge_h * 0.6f)));
+    bx = std::clamp(static_cast<int>(std::round(pt.x)) - badge_w / 2, pad, std::max(pad, getWidth() - badge_w - pad));
+    by = static_cast<int>(std::round(pt.y)) - badge_h - offset;
+    if (by < pad)
+      by = std::min(getHeight() - badge_h - pad, static_cast<int>(std::round(pt.y)) + offset + 2);
   }
   else {
     // At rest, keep a clean pinned readout in the top-left corner for the active band
-    bx = 6;
-    by = 6;
+    bx = pad;
+    by = pad;
   }
 
   Rectangle<int> target_bounds(bx, by, badge_w, badge_h);

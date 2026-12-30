@@ -26,6 +26,9 @@
 #include "tempo_selector.h"
 #include "text_look_and_feel.h"
 
+#include <algorithm>
+#include <cmath>
+
 PhaserResponse::PhaserResponse(const vital::output_map& mono_modulations) :
     OpenGlLineRenderer(kResolution), phaser_filter_(false) {
   parent_ = nullptr;
@@ -317,6 +320,11 @@ void PhaserSection::paintBackground(Graphics& g) {
   drawLabelForComponent(g, TRANS("CENTER"), center_.get());
   drawLabelForComponent(g, TRANS("DEPTH"), mod_depth_.get());
   drawLabelForComponent(g, TRANS("OFFSET"), phase_offset_.get());
+
+  int blend_lbl_w = std::max(28, static_cast<int>(std::round(34.0f * size_ratio_)));
+  int blend_lbl_x = phaser_response_->getX();
+  g.drawText(TRANS("BLEND"), blend_lbl_x, blend_->getY(), blend_lbl_w, blend_->getHeight(),
+             Justification::centredLeft, false);
 }
 
 void PhaserSection::resized() {
@@ -343,8 +351,10 @@ void PhaserSection::resized() {
 
   phase_offset_->setBounds(title_width + widget_margin, knob_y2, tempo_width, section_height - widget_margin);
 
-  blend_->setBounds(widget_x - widget_margin, widget_margin - getSliderOverlap(),
-                    widget_width + 2 * widget_margin, getSliderWidth());
+  int blend_lbl_w = std::max(28, static_cast<int>(std::round(36.0f * size_ratio_)));
+  int blend_x = widget_x + blend_lbl_w;
+  int blend_w = std::max(24, widget_width - blend_lbl_w + widget_margin);
+  blend_->setBounds(blend_x, widget_margin - getSliderOverlap(), blend_w, getSliderWidth());
   int widget_y = blend_->getBottom() - getSliderOverlapWithSpace();
   phaser_response_->setBounds(widget_x, widget_y, widget_width, getHeight() - widget_y - widget_margin);
 

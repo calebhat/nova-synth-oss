@@ -44,12 +44,14 @@ namespace vital {
   };
 
   Reverb::Reverb() : Processor(kNumInputs, 1), chorus_phase_(0.0f), chorus_amount_(0.0f), feedback_(0.0f),
-                     damping_(0.0f), dry_(0.0f), wet_(0.0f), write_index_(0),
+                     damping_(0.0f), dry_(0.0f), wet_(0.0f), wet_duck_gain_(1.0f), write_index_(0),
                      max_allpass_size_(0), max_feedback_size_(0),
+                     allocated_allpass_size_(0), allocated_feedback_size_(0),
+                     pending_sample_rate_(kBaseSampleRate), buffers_allocated_(false),
                      feedback_mask_(0), allpass_mask_(0), poly_allpass_mask_(0) {
-    setupBuffersForSampleRate(kDefaultSampleRate);
-
-    memory_ = std::make_unique<StereoMemory>(kMaxSampleRate);
+    // Lazy-allocate Reverb feedback/allpass/predelay buffers on enable() (saves 12.25 MB/instance!).
+    for (int i = 0; i < kNetworkSize; ++i)
+      feedback_lookups_[i] = nullptr;
 
     for (int i = 0; i < kNetworkContainers; ++i)
       decays_[i] = 0.0f;
@@ -63,24 +65,49 @@ namespace vital {
     sample_delay_ = kMinDelay;
   }
 
+  void Reverb::ensureBuffersAllocated() {
+    if (buffers_allocated_) {
+      setupBuffersForSampleRate(pending_sample_rate_);
+      return;
+    }
+    buffers_allocated_ = true;
+    int predelay_samples = std::clamp(pending_sample_rate_, kBaseSampleRate, kMaxSampleRate);
+    memory_ = std::make_unique<StereoMemory>(predelay_samples);
+    setupBuffersForSampleRate(pending_sample_rate_);
+  }
+
   void Reverb::setupBuffersForSampleRate(int sample_rate) {
-    int buffer_scale = getBufferScale(sample_rate);
+    pending_sample_rate_ = std::max(kBaseSampleRate, sample_rate);
+    if (!buffers_allocated_)
+      return;
+
+    int predelay_samples = std::clamp(pending_sample_rate_, kBaseSampleRate, kMaxSampleRate);
+    if (!memory_ || memory_->getMaxPeriod() < predelay_samples)
+      memory_ = std::make_unique<StereoMemory>(predelay_samples);
+
+    int buffer_scale = getBufferScale(pending_sample_rate_);
     int max_feedback_size = buffer_scale * (1 << (kBaseFeedbackBits + kMaxSizePower));
     if (max_feedback_size_ == max_feedback_size)
       return;
 
     max_feedback_size_ = max_feedback_size;
     feedback_mask_ = max_feedback_size_ - 1;
-    for (int i = 0; i < kNetworkSize; ++i) {
-      feedback_memories_[i] = std::make_unique<mono_float[]>(max_feedback_size_ + kExtraLookupSample);
-      feedback_lookups_[i] = feedback_memories_[i].get() + 1;
+    if (max_feedback_size_ > allocated_feedback_size_) {
+      allocated_feedback_size_ = max_feedback_size_;
+      for (int i = 0; i < kNetworkSize; ++i) {
+        feedback_memories_[i] = std::make_unique<mono_float[]>(allocated_feedback_size_ + kExtraLookupSample);
+        feedback_lookups_[i] = feedback_memories_[i].get() + 1;
+      }
     }
 
     max_allpass_size_ = buffer_scale * (1 << kBaseAllpassBits);
     poly_allpass_mask_ = max_allpass_size_ - 1;
     allpass_mask_ = max_allpass_size_ * poly_float::kSize - 1;
-    for (int i = 0; i < kNetworkContainers; ++i)
-      allpass_lookups_[i] = std::make_unique<poly_float[]>(max_allpass_size_);
+    if (max_allpass_size_ > allocated_allpass_size_) {
+      allocated_allpass_size_ = max_allpass_size_;
+      for (int i = 0; i < kNetworkContainers; ++i)
+        allpass_lookups_[i] = std::make_unique<poly_float[]>(allocated_allpass_size_);
+    }
 
     write_index_ &= feedback_mask_;
   }
@@ -91,6 +118,8 @@ namespace vital {
   }
 
   void Reverb::processWithInput(const poly_float* audio_in, int num_samples) {
+    if (!buffers_allocated_)
+      ensureBuffersAllocated();
     for (int i = 0; i < kNetworkSize; ++i)
       wrapFeedbackBuffer(feedback_memories_[i].get());
 
@@ -107,7 +136,7 @@ namespace vital {
     poly_float current_high_amplitude = high_amplitude_;
 
     poly_float wet_in = utils::clamp(input(kWet)->at(0), 0.0f, 1.0f);
-    wet_ = futils::equalPowerFade(wet_in);
+    wet_ = futils::equalPowerFade(wet_in) * wet_duck_gain_;
     dry_ = futils::equalPowerFadeInverse(wet_in);
     poly_float delta_wet = (wet_ - current_wet) * tick_increment;
     poly_float delta_dry = (dry_ - current_dry) * tick_increment;
@@ -203,18 +232,20 @@ namespace vital {
     poly_float delay4 = size_mult * kFeedbackDelays[3] * sample_rate_ratio;
 
     poly_float current_chorus_amount = chorus_amount_;
-    chorus_amount_ = utils::clamp(input(kChorusAmount)->at(0)[0], 0.0f, 1.0f) * kMaxChorusDrift * sample_rate_ratio;
+    chorus_amount_ = size_mult * (utils::clamp(input(kChorusAmount)->at(0)[0], 0.0f, 1.0f) *
+                                  kMaxChorusDrift * sample_rate_ratio);
     chorus_amount_ = utils::min(chorus_amount_, delay1 - 8 * poly_float::kSize);
     chorus_amount_ = utils::min(chorus_amount_, delay2 - 8 * poly_float::kSize);
     chorus_amount_ = utils::min(chorus_amount_, delay3 - 8 * poly_float::kSize);
     chorus_amount_ = utils::min(chorus_amount_, delay4 - 8 * poly_float::kSize);
+    chorus_amount_ = utils::max(chorus_amount_, 0.0f);
     poly_float delta_chorus_amount = (chorus_amount_ - current_chorus_amount) * tick_increment;
-    current_chorus_amount = current_chorus_amount * size_mult;
 
     poly_float current_sample_delay = sample_delay_;
     poly_float current_delay_increment = sample_delay_increment_;
     poly_float end_target = current_sample_delay + current_delay_increment * num_samples;
-    poly_float target_delay = utils::clamp(input(kDelay)->at(0) * getSampleRate(), kMinDelay, kMaxSampleRate);
+    const mono_float max_predelay = static_cast<mono_float>(memory_->getMaxPeriod());
+    poly_float target_delay = utils::clamp(input(kDelay)->at(0) * getSampleRate(), kMinDelay, max_predelay);
     target_delay = utils::interpolate(sample_delay_, target_delay, kSampleDelayMultiplier);
     poly_float makeup_delay = target_delay - end_target;
     poly_float delta_delay_increment = makeup_delay / (0.5f * num_samples * num_samples) * kSampleIncrementMultiplier;
@@ -347,9 +378,13 @@ namespace vital {
 
       current_delay_increment += delta_delay_increment;
       current_sample_delay += current_delay_increment;
-      current_sample_delay = utils::clamp(current_sample_delay, kMinDelay, kMaxSampleRate);
+      current_sample_delay = utils::clamp(current_sample_delay, kMinDelay, max_predelay);
       current_dry += delta_dry;
       current_wet += delta_wet;
+      current_low_pre_coefficient += delta_low_pre_coefficient;
+      current_high_pre_coefficient += delta_high_pre_coefficient;
+      current_low_coefficient += delta_low_coefficient;
+      current_low_amplitude += delta_low_amplitude;
       current_high_coefficient += delta_high_coefficient;
       current_high_amplitude += delta_high_amplitude;
     }
@@ -371,9 +406,13 @@ namespace vital {
   void Reverb::hardReset() {
     wet_ = 0.0f;
     dry_ = 0.0f;
+    wet_duck_gain_ = 1.0f;
+    sample_delay_increment_ = 0.0f;
+    if (memory_)
+      memory_->clearAll();
     low_pre_filter_.reset(constants::kFullMask);
     high_pre_filter_.reset(constants::kFullMask);
-    chorus_amount_ = utils::clamp(input(kChorusAmount)->at(0)[0], 0.0f, 1.0f) * kMaxChorusDrift;
+    chorus_amount_ = 0.0f;
 
     for (int i = 0; i < kNetworkContainers; ++i) {
       low_shelf_filters_[i].reset(constants::kFullMask);
@@ -382,13 +421,17 @@ namespace vital {
     }
 
     for (int n = 0; n < kNetworkContainers; ++n) {
-      for (int i = 0; i < max_allpass_size_; ++i)
-        allpass_lookups_[n][i] = 0.0f;
+      if (allpass_lookups_[n]) {
+        for (int i = 0; i < allocated_allpass_size_; ++i)
+          allpass_lookups_[n][i] = 0.0f;
+      }
     }
 
     for (int n = 0; n < kNetworkSize; ++n) {
-      for (int i = 0; i < max_feedback_size_ + kExtraLookupSample; ++i)
-        feedback_memories_[n][i] = 0.0f;
+      if (feedback_memories_[n]) {
+        for (int i = 0; i < allocated_feedback_size_ + kExtraLookupSample; ++i)
+          feedback_memories_[n][i] = 0.0f;
+      }
     }
   }
 } // namespace vital

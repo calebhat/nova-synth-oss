@@ -912,7 +912,7 @@ void SynthSection::drawLabel(Graphics& g, String text, Rectangle<int> component_
 
 void SynthSection::drawTextBelowComponent(Graphics& g, String text, Component* component, int space, int padding) {
   int height = findValue(Skin::kLabelBackgroundHeight);
-  g.drawText(text, component->getX() - padding, component->getBottom() + space,
+  g.drawText(NovaType::ascii(text), component->getX() - padding, component->getBottom() + space,
              component->getWidth() + 2 * padding, height, Justification::centred, false);
 }
 

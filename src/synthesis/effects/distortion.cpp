@@ -18,11 +18,57 @@
 
 #include "synth_constants.h"
 
+#include <algorithm>
 #include <climits>
+#include <cmath>
 
 namespace vital {
 
   namespace {
+    constexpr double kDistPi = 3.14159265358979323846;
+    constexpr double kDistHalfPi = 1.57079632679489661923;
+    constexpr double kDistTwoOverPi = 0.63661977236758134308;
+    constexpr double kDistLn2 = 0.69314718055994530942;
+
+    inline double softClipScalar(double u) noexcept {
+      return std::tanh(u);
+    }
+
+    inline double softClipAntideriv(double u) noexcept {
+      double au = std::abs(u);
+      return au + std::log1p(std::exp(-2.0 * au)) - kDistLn2;
+    }
+
+    inline double hardClipScalar(double u) noexcept {
+      return std::clamp(u, -1.0, 1.0);
+    }
+
+    inline double hardClipAntideriv(double u) noexcept {
+      double au = std::abs(u);
+      return (au <= 1.0) ? (0.5 * u * u) : (au - 0.5);
+    }
+
+    inline double linearFoldScalar(double u) noexcept {
+      double t = u * 0.25 + 0.75;
+      double r = t - std::floor(t);
+      return std::abs(r * -4.0 + 2.0) - 1.0;
+    }
+
+    inline double linearFoldAntideriv(double u) noexcept {
+      double t = u * 0.25 + 0.75;
+      double r = t - std::floor(t);
+      if (r <= 0.5)
+        return 4.0 * r - 8.0 * r * r;
+      return 8.0 * r * r - 12.0 * r + 4.0;
+    }
+
+    inline double sinFoldScalar(double u) noexcept {
+      return std::sin(kDistHalfPi * u);
+    }
+
+    inline double sinFoldAntideriv(double u) noexcept {
+      return -kDistTwoOverPi * std::cos(kDistHalfPi * u);
+    }
     force_inline poly_float linearFold(poly_float value, poly_float drive) {
       poly_float adjust = value * drive * 0.25f + 0.75f;
       poly_float range = utils::mod(adjust);
@@ -95,7 +141,63 @@ namespace vital {
   }
 
   Distortion::Distortion() : Processor(kNumInputs, kNumOutputs),
-                             last_distorted_value_(0.0f), current_samples_(0.0f), type_(kNumTypes) { }
+                             last_distorted_value_(0.0f), current_samples_(0.0f), type_(kNumTypes),
+                             adaa_primed_(false), adaa_prev_u_{0.0, 0.0}, adaa_prev_F_{0.0, 0.0},
+                             dc_prev_in_{0.0, 0.0}, dc_prev_out_{0.0, 0.0} { }
+
+  void Distortion::hardReset() {
+    last_distorted_value_ = 0.0f;
+    current_samples_ = 0.0f;
+    adaa_primed_ = false;
+    adaa_prev_u_[0] = adaa_prev_u_[1] = 0.0;
+    adaa_prev_F_[0] = adaa_prev_F_[1] = 0.0;
+    dc_prev_in_[0] = dc_prev_in_[1] = 0.0;
+    dc_prev_out_[0] = dc_prev_out_[1] = 0.0;
+  }
+
+  template<double(*fn)(double), double(*antideriv)(double)>
+  void Distortion::processAdaa1(int num_samples, const poly_float* audio_in, const poly_float* drive,
+                                bool drive_is_cr, poly_float* audio_out) {
+    double sr = std::max(8000.0, static_cast<double>(getSampleRate()));
+    double dc_r = std::exp(-2.0 * kDistPi * 10.0 / sr);
+    bool primed = adaa_primed_;
+
+    for (int i = 0; i < num_samples; ++i) {
+      poly_float drive_lin = driveDbScale(drive[drive_is_cr ? 0 : i]);
+      poly_float sample = audio_in[i];
+      float out_lr[2];
+
+      for (int ch = 0; ch < 2; ++ch) {
+        double u = static_cast<double>(sample[ch]) * static_cast<double>(drive_lin[ch]);
+        if (!std::isfinite(u))
+          u = 0.0;
+        double F = antideriv(u);
+        double y;
+        if (!primed) {
+          y = fn(u);
+        }
+        else {
+          double du = u - adaa_prev_u_[ch];
+          if (std::abs(du) < 1e-5)
+            y = fn(0.5 * (u + adaa_prev_u_[ch]));
+          else
+            y = (F - adaa_prev_F_[ch]) / du;
+        }
+        adaa_prev_u_[ch] = u;
+        adaa_prev_F_[ch] = F;
+
+        double dc_y = y - dc_prev_in_[ch] + dc_r * dc_prev_out_[ch];
+        dc_prev_in_[ch] = y;
+        dc_prev_out_[ch] = (std::abs(dc_y) < 1e-24) ? 0.0 : dc_y;
+        out_lr[ch] = static_cast<float>(dc_y);
+      }
+
+      primed = true;
+      audio_out[i] = poly_float(out_lr[0], out_lr[1], 0.0f, 0.0f);
+      VITAL_ASSERT(utils::isContained(audio_out[i]));
+    }
+    adaa_primed_ = primed;
+  }
 
   template<poly_float(*distort)(poly_float, poly_float), poly_float(*scale)(poly_float)>
   void Distortion::processTimeInvariant(int num_samples, const poly_float* audio_in, const poly_float* drive,
@@ -137,40 +239,45 @@ namespace vital {
     poly_float* audio_out = output(kAudioOut)->buffer;
     poly_float* drive_out = output(kDriveOut)->buffer;
 
-    int compact_samples = compactAudio(audio_out, audio_in, num_samples);
-    compactAudio(drive_out, input(kDrive)->source->buffer, num_samples);
-
     if (type != type_) {
       type_ = type;
-      last_distorted_value_ = 0.0f;
-      current_samples_ = 0.0f;
+      hardReset();
     }
+
+    const poly_float* drive_in = input(kDrive)->source->buffer;
+    bool drive_is_cr = input(kDrive)->source->isControlRate();
 
     switch(type) {
       case kSoftClip:
-        processTimeInvariant<softClip, driveDbScale>(compact_samples, audio_out, drive_out, audio_out);
-        break;
+        processAdaa1<softClipScalar, softClipAntideriv>(num_samples, audio_in, drive_in, drive_is_cr, audio_out);
+        return;
       case kHardClip:
-        processTimeInvariant<hardClip, driveDbScale>(compact_samples, audio_out, drive_out, audio_out);
-        break;
+        processAdaa1<hardClipScalar, hardClipAntideriv>(num_samples, audio_in, drive_in, drive_is_cr, audio_out);
+        return;
       case kLinearFold:
-        processTimeInvariant<linearFold, driveDbScale>(compact_samples, audio_out, drive_out, audio_out);
-        break;
+        processAdaa1<linearFoldScalar, linearFoldAntideriv>(num_samples, audio_in, drive_in, drive_is_cr, audio_out);
+        return;
       case kSinFold:
-        processTimeInvariant<sinFold, driveDbScale>(compact_samples, audio_out, drive_out, audio_out);
-        break;
-      case kBitCrush:
+        processAdaa1<sinFoldScalar, sinFoldAntideriv>(num_samples, audio_in, drive_in, drive_is_cr, audio_out);
+        return;
+      case kBitCrush: {
+        int compact_samples = compactAudio(audio_out, audio_in, num_samples);
+        compactAudio(drive_out, drive_in, num_samples);
         processTimeInvariant<bitCrush, bitCrushScale>(compact_samples, audio_out, drive_out, audio_out);
-        break;
-      case kDownSample:
+        expandAudio(audio_out, audio_out, num_samples);
+        return;
+      }
+      case kDownSample: {
+        int compact_samples = compactAudio(audio_out, audio_in, num_samples);
+        compactAudio(drive_out, drive_in, num_samples);
         processDownSample(compact_samples, audio_out, drive_out, audio_out);
-        break;
+        expandAudio(audio_out, audio_out, num_samples);
+        return;
+      }
       default:
         utils::copyBuffer(audio_out, audio_in, num_samples);
         return;
     }
-
-    expandAudio(audio_out, audio_out, num_samples);
   }
 
   void Distortion::process(int num_samples) {

@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 WORKDIR = Path(__file__).resolve().parent.parent.parent
-NOVA_CALEB = Path.home() / "Bitwig Studio" / "Library" / "Presets" / "NOVA-User"
-FX_DIR = NOVA_CALEB / "NOVA-Synth-FX"
-PATCHES_DIR = NOVA_CALEB / "NOVA-Synth-Patches"
+NOVA_USER = Path.home() / "Bitwig Studio" / "Library" / "Presets" / "NOVA-User"
+FX_DIR = NOVA_USER / "NOVA-Synth-FX"
+PATCHES_DIR = NOVA_USER / "NOVA-Synth-Patches"
 
 BASE_FX_CANDIDATES = (
     FX_DIR / "velvet-vocal-cloud.novasynthfx",
@@ -29,7 +29,7 @@ BASE_LEAD_CANDIDATES = (
     PATCHES_DIR / "bell-arp.novasynth",
 )
 BASE_SAMPLE_CANDIDATES = (
-    PATCHES_DIR / "caleb-vocal-chop-lead.novasynth",
+    PATCHES_DIR / "vocal-chop-lead.novasynth",
     PATCHES_DIR / "16v-supersaw.novasynth",
 )
 
@@ -96,7 +96,7 @@ def main() -> int:
         out_json = (FX_DIR if is_fx else PATCHES_DIR) / f"{slug}{ext}"
         _write_atomic(out_json, patch)
 
-        bwp_path = NOVA_CALEB / cat_folder / f"★ {title}.bwpreset"
+        bwp_path = NOVA_USER / cat_folder / f"★ {title}.bwpreset"
         bres = builder.build_vst3_bwpreset(
             patch_dict=patch,
             out_path=bwp_path,

@@ -117,7 +117,7 @@ namespace vital {
       void setOversamplingAmount(int oversampling_amount, int sample_rate);
       void syncTelemetryRouting() noexcept;
       void updateBlockTelemetry(const poly_float* audio_in, const poly_float* audio_out, int num_samples,
-                                bool pitch_ran, bool fx_ran, bool bus_ran) noexcept;
+                                bool pitch_ran, bool fx_ran, bool studio_ran, bool bus_ran) noexcept;
     
       SynthVoiceHandler* voice_handler_;
       NovaPitchProcessor* audio_in_pitch_;
@@ -133,7 +133,11 @@ namespace vital {
       Value* stereo_routing_control_;
       Value* stereo_mode_control_;
       Value* pitch_snap_control_;
+      Value* pitch_smooth_control_;
+      Value* formant_shift_control_;
       Value* vocal_double_control_;
+      Value* harmony_mix_control_;
+      Value* vocoder_mix_control_;
       Decimator* decimator_;
       NovaSpectralMorphProcessor* nova_spectral_morph_;
       NovaStudioFxProcessor* nova_studio_fx_;
@@ -145,7 +149,7 @@ namespace vital {
       bool status_updates_enabled_;
       bool in_audio_1x_mode_;
       bool had_nova_ctrl_active_ = false;
-      static constexpr int kNumNovaAudioTriggers = 15;
+      static constexpr int kNumNovaAudioTriggers = 22;
       Value* nova_audio_triggers_[kNumNovaAudioTriggers] = {};
 
       CircularQueue<Processor*> modulation_processors_;

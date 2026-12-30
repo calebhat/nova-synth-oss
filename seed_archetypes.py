@@ -137,7 +137,7 @@ def build_patch(
 ) -> dict[str, Any]:
     p = copy.deepcopy(base_init)
     p["preset_name"] = name
-    p["author"] = "NOVA Synth / Caleb"
+    p["author"] = "NOVA Synth"
     p["preset_style"] = style
     p["comments"] = comments
     for mk, mv in MACRO_NAMES.items():
@@ -204,11 +204,11 @@ def main() -> int:
         wt_sine_warm = make_waveform_wt("NOVA Pure Sub Morph", "sine_to_warm")
         wt_supersaw = make_waveform_wt("NOVA Hyper Saw", "supersaw")
         wt_bell = make_waveform_wt("NOVA FM Glass Bell", "fm_bell")
-        wt_vowels = load_wt("Caleb_Vowels_Formant.vitaltable")
-        wt_singing = load_wt("Caleb_Singing_Lead.vitaltable")
-        wt_breathy = load_wt("Caleb_Breathy_Air.vitaltable")
-        wt_guitar_harm = load_wt("Caleb_Fried_Guitar_Harmonics.vitaltable")
-        wt_bass_growl = load_wt("Caleb_Fried_Bass_Growl.vitaltable")
+        wt_vowels = load_wt("Vowels_Formant.vitaltable")
+        wt_singing = load_wt("Singing_Lead.vitaltable")
+        wt_breathy = load_wt("Breathy_Air.vitaltable")
+        wt_guitar_harm = load_wt("Fried_Guitar_Harmonics.vitaltable")
+        wt_bass_growl = load_wt("Fried_Bass_Growl.vitaltable")
 
         archetypes: list[tuple[str, dict[str, Any], str]] = [
             (
@@ -254,7 +254,7 @@ def main() -> int:
                     base_init,
                     name="NOVA Dubstep Growl Sub",
                     style="Bass",
-                    comments="Caleb Fried Bass Growl wavetable + locked mono sine sub, OTT crush, formant drive, 135Hz sub-mono.",
+                    comments="Fried Bass Growl wavetable + locked mono sine sub, OTT crush, formant drive, 135Hz sub-mono.",
                     params={
                         "polyphony": 1.0,
                         "legato": 1.0,
@@ -354,7 +354,7 @@ def main() -> int:
                     base_init,
                     name="NOVA Dark Velvet Pad",
                     style="Pad",
-                    comments="Caleb Vowels Formant wavetable blended with warm detuned saw, lush dark hall, 160Hz pocket HPF.",
+                    comments="Vowels Formant wavetable blended with warm detuned saw, lush dark hall, 160Hz pocket HPF.",
                     params={
                         "polyphony": 12.0,
                         "osc_1_on": 1.0,
@@ -401,7 +401,7 @@ def main() -> int:
                     base_init,
                     name="NOVA Shimmer Pad",
                     style="Pad",
-                    comments="Caleb Breathy Air vocal wavetable + octave shimmer harmonic layer, crystalline reverb & stereo delay.",
+                    comments="Breathy Air vocal wavetable + octave shimmer harmonic layer, crystalline reverb & stereo delay.",
                     params={
                         "polyphony": 12.0,
                         "osc_1_on": 1.0,
@@ -496,7 +496,7 @@ def main() -> int:
                     base_init,
                     name="NOVA Hyperpop Lead",
                     style="Lead",
-                    comments="Glossy vocal-formant lead powered by Caleb Singing Lead wavetable + bright detuned saw, drive, OTT.",
+                    comments="Glossy vocal-formant lead powered by Singing Lead wavetable + bright detuned saw, drive, OTT.",
                     params={
                         "polyphony": 4.0,
                         "legato": 1.0,
@@ -546,7 +546,7 @@ def main() -> int:
                     base_init,
                     name="NOVA Glitch Pluck",
                     style="Pluck",
-                    comments="Snappy Caleb Fried Guitar Harmonics pluck with crisp filter transient, stereo bounce, 170Hz pocket HPF.",
+                    comments="Snappy Fried Guitar Harmonics pluck with crisp filter transient, stereo bounce, 170Hz pocket HPF.",
                     params={
                         "polyphony": 10.0,
                         "osc_1_on": 1.0,

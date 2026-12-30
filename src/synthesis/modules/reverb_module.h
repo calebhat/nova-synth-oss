@@ -34,6 +34,7 @@ namespace vital {
 
       void setSampleRate(int sample_rate) override;
       void processWithInput(const poly_float* audio_in, int num_samples) override;
+      void setWetDuckGain(float gain) noexcept;
       Processor* clone() const override { return new ReverbModule(*this); }
 
     protected:

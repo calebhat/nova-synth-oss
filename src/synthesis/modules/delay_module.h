@@ -34,6 +34,8 @@ namespace vital {
       virtual void hardReset() override { delay_->hardReset(); }
       virtual void enable(bool enable) override {
         SynthModule::enable(enable);
+        if (enable)
+          delay_->ensureAllocated(static_cast<int>(kMaxDelayTime * getSampleRate()));
         process(1);
         if (!enable)
           delay_->hardReset();
@@ -41,6 +43,7 @@ namespace vital {
       virtual void setSampleRate(int sample_rate) override;
       virtual void setOversampleAmount(int oversample) override;
       virtual void processWithInput(const poly_float* audio_in, int num_samples) override;
+      void setWetDuckGain(float gain) noexcept { if (delay_) delay_->setWetDuckGain(gain); }
       virtual Processor* clone() const override { return new DelayModule(*this); }
     
     protected:

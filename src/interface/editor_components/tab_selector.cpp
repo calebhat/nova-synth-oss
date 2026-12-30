@@ -157,7 +157,7 @@ void TabSelector::paint(Graphics& g) {
   if (!active_)
     accent = accent.withSaturation(0.0f);
 
-  float radius = std::min(h * 0.5f, 10.0f);
+  float radius = std::min(h * 0.5f, 10.0f * (h / 30.0f));
   float inset = std::max(2.0f, h * 0.09f);
 
   // Recessed Apple segmented-control well track.
@@ -198,7 +198,7 @@ void TabSelector::paint(Graphics& g) {
   g.fillRect(pill.getX() + pill_r * 0.5f, pill.getY() + 0.5f, std::max(2.0f, pill.getWidth() - pill_r), 1.0f);
 
   // Tab labels + animated off-page modulator destination badges.
-  float font_pt = std::clamp(h * std::max(font_height_percent_, 0.40f), 9.5f, 14.5f);
+  float font_pt = std::clamp(h * std::max(font_height_percent_, 0.40f), 6.5f, 26.0f);
   Font label_font = Fonts::instance()->proportional_regular().withPointHeight(font_pt);
   g.setFont(label_font);
 
@@ -218,18 +218,19 @@ void TabSelector::paint(Graphics& g) {
 
     const auto& badge = (i < kMaxTabs) ? badges_[static_cast<size_t>(i)] : TabBadge{};
     bool has_badge = (badge.alpha > 0.02f && badge.count > 0);
-    int badge_reserve = has_badge ? std::max(14, static_cast<int>(std::round(h * 0.54f))) : 0;
+    float bh = std::max(8.0f, h * 0.50f);
+    String count_str = badge.count > 9 ? String("9+") : String(badge.count);
+    Font bf = NovaType::paramLabel(std::max(5.5f, bh * 0.72f));
+    float bw = has_badge ? std::max(bh, bf.getStringWidthFloat(count_str) + std::max(4.0f, h * 0.18f)) : 0.0f;
+    int badge_reserve = has_badge ? static_cast<int>(std::ceil(bw + inset + 3.0f)) : 0;
 
     String text = NovaType::ascii(String(names_[static_cast<size_t>(i)]));
-    g.drawFittedText(text, from_x + 4, 0, std::max(8, cell_w - 8 - badge_reserve), h,
-                     Justification::centred, 1, 1.0f);
+    int hpad = std::max(2, static_cast<int>(std::round(h * 0.12f)));
+    g.drawFittedText(text, from_x + hpad, 0, std::max(6, cell_w - 2 * hpad - badge_reserve), h,
+                     Justification::centred, 1, 0.72f);
 
     if (has_badge) {
-      float bh = std::clamp(h * 0.48f, 11.0f, 16.0f);
-      String count_str = badge.count > 9 ? String("9+") : String(badge.count);
-      Font bf = NovaType::paramLabel(std::clamp(bh * 0.72f, 8.0f, 10.5f));
-      float bw = std::max(bh, bf.getStringWidthFloat(count_str) + 6.0f);
-      float bx = static_cast<float>(to_x) - bw - inset - 2.0f;
+      float bx = static_cast<float>(to_x) - bw - inset - 1.5f;
       float by = (static_cast<float>(h) - bh) * 0.5f;
       g.setColour(badge.accent.withAlpha(0.92f * badge.alpha));
       g.fillRoundedRectangle(bx, by, bw, bh, bh * 0.5f);

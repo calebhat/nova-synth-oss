@@ -96,8 +96,7 @@ namespace vital {
 
   NovaSpectralMorphProcessor::NovaSpectralMorphProcessor()
       : Processor(kNumInputs, 1) {
-    (void)plan512();
-    (void)plan2048();
+    // Lazy-allocate MorphBuffers + FFT plans on first active use (saves ~172 KB/instance when Morph is off).
     hardReset();
   }
 
@@ -106,33 +105,49 @@ namespace vital {
         internal_sample_(other.internal_sample_),
         sample_phase_(0.0),
         active_fft_size_(other.active_fft_size_),
-        frozen_shape_(other.frozen_shape_),
         frozen_fft_size_(other.frozen_fft_size_),
         has_frozen_shape_(other.has_frozen_shape_),
         last_source_mode_(other.last_source_mode_) {
+    if (other.has_frozen_shape_ && other.bufs_) {
+      bufs_ = std::make_unique<MorphBuffers>();
+      bufs_->frozen_shape = other.bufs_->frozen_shape;
+    }
     resetRings();
   }
 
+  void NovaSpectralMorphProcessor::ensureBuffersAllocated() {
+    if (!bufs_) {
+      (void)plan512();
+      (void)plan2048();
+      bufs_ = std::make_unique<MorphBuffers>();
+    }
+  }
+
   void NovaSpectralMorphProcessor::resetRings() noexcept {
-    in_prim_l_.fill(0.0f);
-    in_prim_r_.fill(0.0f);
-    in_guide_l_.fill(0.0f);
-    in_guide_r_.fill(0.0f);
-    out_l_.fill(0.0f);
-    out_r_.fill(0.0f);
-    prev_mag_.fill(0.0f);
-    smoothed_.fill(0.0f);
+    if (bufs_) {
+      bufs_->in_prim_l.fill(0.0f);
+      bufs_->in_prim_r.fill(0.0f);
+      bufs_->in_guide_l.fill(0.0f);
+      bufs_->in_guide_r.fill(0.0f);
+      bufs_->out_l.fill(0.0f);
+      bufs_->out_r.fill(0.0f);
+      bufs_->prev_mag.fill(0.0f);
+      bufs_->smoothed.fill(0.0f);
+    }
     write_pos_ = 0;
     hop_counter_ = 0;
     slow_prim_rms_ = 0.02;
     slow_guide_rms_ = 0.02;
     fade_in_samples_ = 64;
+    samples_since_reset_ = 0;
   }
 
   void NovaSpectralMorphProcessor::hardReset() {
     resetRings();
-    sc_l_.fill(0.0f);
-    sc_r_.fill(0.0f);
+    if (bufs_) {
+      bufs_->sc_l.fill(0.0f);
+      bufs_->sc_r.fill(0.0f);
+    }
     sc_count_ = 0;
     sc_active_ = false;
     sample_phase_ = 0.0;
@@ -142,7 +157,7 @@ namespace vital {
 
   void NovaSpectralMorphProcessor::feedSidechainBlock(const float* left, const float* right,
                                                       int num_samples) noexcept {
-    if (!left || num_samples <= 0) {
+    if (!left || num_samples <= 0 || !bufs_) {
       sc_count_ = 0;
       sc_active_ = false;
       return;
@@ -150,8 +165,8 @@ namespace vital {
     const int n = std::min(num_samples, kMaxSidechainBlock);
     const float* rptr = right ? right : left;
     for (int i = 0; i < n; ++i) {
-      sc_l_[static_cast<size_t>(i)] = safeSample(left[i]);
-      sc_r_[static_cast<size_t>(i)] = safeSample(rptr[i]);
+      bufs_->sc_l[static_cast<size_t>(i)] = safeSample(left[i]);
+      bufs_->sc_r[static_cast<size_t>(i)] = safeSample(rptr[i]);
     }
     sc_count_ = n;
     sc_active_ = true;
@@ -192,86 +207,93 @@ namespace vital {
     const float* win = (N == kSilkyFftSize) ? plan2048().window.data() : plan512().window.data();
 
     const bool swap_roles = (direction >= 1) && (source_mode != kSourceFreeze);
-    const auto& prim_l = swap_roles ? in_guide_l_ : in_prim_l_;
-    const auto& prim_r = swap_roles ? in_guide_r_ : in_prim_r_;
-    const auto& guide_l = swap_roles ? in_prim_l_ : in_guide_l_;
-    const auto& guide_r = swap_roles ? in_prim_r_ : in_guide_r_;
+    auto& b = *bufs_;
+    const auto& prim_l = swap_roles ? b.in_guide_l : b.in_prim_l;
+    const auto& prim_r = swap_roles ? b.in_guide_r : b.in_prim_r;
+    const auto& guide_l = swap_roles ? b.in_prim_l : b.in_guide_l;
+    const auto& guide_r = swap_roles ? b.in_prim_r : b.in_guide_r;
 
-    // Window primary (and guide unless using frozen spectrum)
+    const bool need_guide_fft = (source_mode != kSourceFreeze) || !has_frozen_shape_ ||
+                                (frozen_fft_size_ != N) ||
+                                freeze_capture_pending_.load(std::memory_order_acquire);
+
+    // Window primary (and guide only when needed)
     double energy_x = 0.0;
     double energy_y = 0.0;
     for (int j = 0; j < N; ++j) {
       const size_t idx = static_cast<size_t>((frame_start + static_cast<uint32_t>(j)) & kRingMask);
       const float w = win[j];
       const Complex vx(prim_l[idx] * w, prim_r[idx] * w);
-      fft_x_[static_cast<size_t>(j)] = vx;
+      b.fft_x[static_cast<size_t>(j)] = vx;
       energy_x += static_cast<double>(vx.real()) * vx.real() + static_cast<double>(vx.imag()) * vx.imag();
 
-      const Complex vy(guide_l[idx] * w, guide_r[idx] * w);
-      fft_y_[static_cast<size_t>(j)] = vy;
-      energy_y += static_cast<double>(vy.real()) * vy.real() + static_cast<double>(vy.imag()) * vy.imag();
+      if (need_guide_fft) {
+        const Complex vy(guide_l[idx] * w, guide_r[idx] * w);
+        b.fft_y[static_cast<size_t>(j)] = vy;
+        energy_y += static_cast<double>(vy.real()) * vy.real() + static_cast<double>(vy.imag()) * vy.imag();
+      }
     }
 
     const double rms_x = std::sqrt(energy_x / static_cast<double>(N));
     const double rms_y = std::sqrt(energy_y / static_cast<double>(N));
 
     if (N == kSilkyFftSize)
-      plan2048().fft(fft_x_.data(), false);
+      plan2048().fft(b.fft_x.data(), false);
     else
-      plan512().fft(fft_x_.data(), false);
+      plan512().fft(b.fft_x.data(), false);
 
-    pow_x_[0] = 0.0;
+    b.pow_x[0] = 0.0;
     for (int k = 0; k < K; ++k) {
       const int mirror = (N - k) % N;
-      const Complex zk = fft_x_[static_cast<size_t>(k)];
-      const Complex zm = fft_x_[static_cast<size_t>(mirror)];
+      const Complex zk = b.fft_x[static_cast<size_t>(k)];
+      const Complex zm = b.fft_x[static_cast<size_t>(mirror)];
       const double bin = 0.5 * (static_cast<double>(std::norm(zk)) + static_cast<double>(std::norm(zm)));
-      pow_x_[static_cast<size_t>(k + 1)] = pow_x_[static_cast<size_t>(k)] + bin;
+      b.pow_x[static_cast<size_t>(k + 1)] = b.pow_x[static_cast<size_t>(k)] + bin;
     }
 
-    const bool need_guide_fft = (source_mode != kSourceFreeze) || !has_frozen_shape_ ||
-                                (frozen_fft_size_ != N) ||
-                                freeze_capture_pending_.load(std::memory_order_relaxed);
     if (need_guide_fft) {
       if (N == kSilkyFftSize)
-        plan2048().fft(fft_y_.data(), false);
+        plan2048().fft(b.fft_y.data(), false);
       else
-        plan512().fft(fft_y_.data(), false);
+        plan512().fft(b.fft_y.data(), false);
 
-      pow_y_[0] = 0.0;
+      b.pow_y[0] = 0.0;
       for (int k = 0; k < K; ++k) {
         const int mirror = (N - k) % N;
-        const Complex zk = fft_y_[static_cast<size_t>(k)];
-        const Complex zm = fft_y_[static_cast<size_t>(mirror)];
+        const Complex zk = b.fft_y[static_cast<size_t>(k)];
+        const Complex zm = b.fft_y[static_cast<size_t>(mirror)];
         const double bin = 0.5 * (static_cast<double>(std::norm(zk)) + static_cast<double>(std::norm(zm)));
-        pow_y_[static_cast<size_t>(k + 1)] = pow_y_[static_cast<size_t>(k)] + bin;
+        b.pow_y[static_cast<size_t>(k + 1)] = b.pow_y[static_cast<size_t>(k)] + bin;
       }
     }
 
-    const double eX = pow_x_[static_cast<size_t>(K)];
-    const double eY = pow_y_[static_cast<size_t>(K)];
+    const double eX = b.pow_x[static_cast<size_t>(K)];
+    const double eY = b.pow_y[static_cast<size_t>(K)];
     const float bw_frac = 0.06f + std::clamp(bw_norm, 0.0f, 1.0f) * 0.19f; // 0.40 -> ~0.136 (QenTerra 0.135)
 
-    // Handle Freeze capture: capture sidechain if active, else primary's own spectral shape
+    // Handle Freeze capture: capture sidechain if active, else primary's own spectral shape.
+    // Keep freeze_capture_pending_ armed until a non-silent frame actually arrives!
     if (source_mode == kSourceFreeze) {
-      const bool want_capture = freeze_capture_pending_.exchange(false, std::memory_order_acq_rel) ||
-                                !has_frozen_shape_ || (frozen_fft_size_ != N);
+      const bool pending = freeze_capture_pending_.load(std::memory_order_acquire);
+      const bool want_capture = pending || !has_frozen_shape_ || (frozen_fft_size_ != N);
       if (want_capture) {
         const bool use_y_for_freeze = (sc_active_ && rms_y > kDryFloor * 8.0 && eY > 1.0e-18);
         const bool use_x_for_freeze = (!use_y_for_freeze && rms_x > kDryFloor * 8.0 && eX > 1.0e-18);
         if (use_y_for_freeze || use_x_for_freeze) {
-          const auto& src_pow = use_y_for_freeze ? pow_y_ : pow_x_;
+          const auto& src_pow = use_y_for_freeze ? b.pow_y : b.pow_x;
           const double src_e = use_y_for_freeze ? eY : eX;
           for (int k = 0; k < K; ++k) {
             const int half = std::max(2, static_cast<int>(std::lround(static_cast<float>(k) * bw_frac)));
             const int lo = std::max(0, k - half);
             const int hi = std::min(K, k + half + 1);
-            frozen_shape_[static_cast<size_t>(k)] =
+            b.frozen_shape[static_cast<size_t>(k)] =
                 (src_pow[static_cast<size_t>(hi)] - src_pow[static_cast<size_t>(lo)]) /
                 ((src_e + 1.0e-24) * static_cast<double>(hi - lo));
           }
           frozen_fft_size_ = N;
           has_frozen_shape_ = true;
+          if (pending)
+            freeze_capture_pending_.store(false, std::memory_order_release);
         }
       }
     }
@@ -281,10 +303,10 @@ namespace vital {
     double magnitude = 0.0;
     for (int k = 0; k < K; ++k) {
       const float m = static_cast<float>(std::sqrt(std::max(0.0,
-                          pow_x_[static_cast<size_t>(k + 1)] - pow_x_[static_cast<size_t>(k)])));
-      flux += std::max(0.0f, m - prev_mag_[static_cast<size_t>(k)]);
+                          b.pow_x[static_cast<size_t>(k + 1)] - b.pow_x[static_cast<size_t>(k)])));
+      flux += std::max(0.0f, m - b.prev_mag[static_cast<size_t>(k)]);
       magnitude += m;
-      prev_mag_[static_cast<size_t>(k)] = m;
+      b.prev_mag[static_cast<size_t>(k)] = m;
     }
     const float transient = std::clamp(static_cast<float>(flux / (magnitude + 1.0e-20) - 0.06) * 2.5f, 0.0f, 1.0f);
 
@@ -315,45 +337,52 @@ namespace vital {
                            -dyn_limit, dyn_limit);
     }
 
+    // Hop-time & sample-rate normalized envelope smoothing (~4.1 ms tau across 512/2048 & 44.1-192 kHz)
+    const float smooth_alpha = static_cast<float>(
+        std::clamp(1.0 - std::exp(-static_cast<double>(H) / (0.0041 * sr)), 0.05, 0.92));
+    const float bin_hz_step = static_cast<float>(sr) / static_cast<float>(N);
+
     constexpr double kBinFloor = 1.0e-6;
     for (int k = 0; k < K; ++k) {
       const int half = std::max(2, static_cast<int>(std::lround(static_cast<float>(k) * bw_frac)));
       const int lo = std::max(0, k - half);
       const int hi = std::min(K, k + half + 1);
-      const double primary_shape = (pow_x_[static_cast<size_t>(hi)] - pow_x_[static_cast<size_t>(lo)]) /
+      const double primary_shape = (b.pow_x[static_cast<size_t>(hi)] - b.pow_x[static_cast<size_t>(lo)]) /
                                    ((eX + 1.0e-24) * static_cast<double>(hi - lo));
       const double guide_shape =
           (source_mode == kSourceFreeze && has_frozen_shape_)
-              ? frozen_shape_[static_cast<size_t>(k)]
-              : ((pow_y_[static_cast<size_t>(hi)] - pow_y_[static_cast<size_t>(lo)]) /
+              ? b.frozen_shape[static_cast<size_t>(k)]
+              : ((b.pow_y[static_cast<size_t>(hi)] - b.pow_y[static_cast<size_t>(lo)]) /
                  ((eY + 1.0e-24) * static_cast<double>(hi - lo)));
 
       const float colour = std::clamp(
           0.5f * static_cast<float>(std::log((guide_shape + kBinFloor) / (primary_shape + kBinFloor))),
           -kSpectralLimit, kSpectralLimit);
       const float desired = colour + dynamic;
-      float& sm = smoothed_[static_cast<size_t>(k)];
-      sm += 0.48f * (desired - sm);
+      float& sm = b.smoothed[static_cast<size_t>(k)];
+      sm += smooth_alpha * (desired - sm);
 
-      // Preserve DC, ease into bass, apply purely real mirror-symmetric gain (100% primary phase preserved!)
-      const float bass_ease = std::min(1.0f, static_cast<float>(k) * 0.5f);
+      // Preserve DC & <35 Hz infra, ease smoothly 35..120 Hz independent of FFT size / SR (100% phase preserved!)
+      const float bass_ease = (k == 0)
+                                  ? 0.0f
+                                  : std::clamp((static_cast<float>(k) * bin_hz_step - 35.0f) / 85.0f, 0.0f, 1.0f);
       const float gain = std::exp(strength * sm * bass_ease);
-      fft_x_[static_cast<size_t>(k)] *= gain;
+      b.fft_x[static_cast<size_t>(k)] *= gain;
       if (k != 0 && k != (N >> 1))
-        fft_x_[static_cast<size_t>(N - k)] *= gain;
+        b.fft_x[static_cast<size_t>(N - k)] *= gain;
     }
 
     if (N == kSilkyFftSize)
-      plan2048().fft(fft_x_.data(), true);
+      plan2048().fft(b.fft_x.data(), true);
     else
-      plan512().fft(fft_x_.data(), true);
+      plan512().fft(b.fft_x.data(), true);
 
     // 4x sine-window overlap-add: sum of 4 shifted sin^2 windows == 2.0, so 0.5 * win[j] gives unity!
     for (int j = 0; j < N; ++j) {
       const size_t idx = static_cast<size_t>((frame_start + static_cast<uint32_t>(j)) & kRingMask);
       const float w = 0.5f * win[j];
-      out_l_[idx] += w * fft_x_[static_cast<size_t>(j)].real();
-      out_r_[idx] += w * fft_x_[static_cast<size_t>(j)].imag();
+      b.out_l[idx] += w * b.fft_x[static_cast<size_t>(j)].real();
+      b.out_r[idx] += w * b.fft_x[static_cast<size_t>(j)].imag();
     }
   }
 
@@ -392,6 +421,8 @@ namespace vital {
       return;
     }
 
+    ensureBuffersAllocated();
+    auto& b = *bufs_;
     const int fft_size = (res >= 1) ? kSilkyFftSize : kLiveFftSize;
     const int hop_size = fft_size >> 2;
 
@@ -429,28 +460,46 @@ namespace vital {
       float gr = 0.0f;
       if (src == kSourceSidechain || src == kSourceFreeze) {
         if (sc_active_ && i < sc_count_) {
-          gl = sc_l_[static_cast<size_t>(i)];
-          gr = sc_r_[static_cast<size_t>(i)];
+          gl = b.sc_l[static_cast<size_t>(i)];
+          gr = b.sc_r[static_cast<size_t>(i)];
         }
       }
       else if (src == kSourceSample && sample_view.left && sample_view.length > 1) {
-        const int idx0 = static_cast<int>(sample_phase_) % sample_view.length;
-        const int idx1 = (idx0 + 1) % sample_view.length;
+        const int len = sample_view.length;
+        const int idx0 = static_cast<int>(sample_phase_) % len;
+        const int idx1 = (idx0 + 1) % len;
         const float frac = static_cast<float>(sample_phase_ - std::floor(sample_phase_));
         gl = sample_view.left[idx0] + frac * (sample_view.left[idx1] - sample_view.left[idx0]);
         gr = sample_view.right[idx0] + frac * (sample_view.right[idx1] - sample_view.right[idx0]);
+        // Click-free 64-sample cosine loop crossfade at sample boundary
+        const int xfade = (len > 128) ? std::min(64, len / 4) : 0;
+        if (xfade > 0 && idx0 >= len - xfade) {
+          const int tail_off = idx0 - (len - xfade);
+          const float t = (static_cast<float>(tail_off) + frac) / static_cast<float>(xfade);
+          const float w_head = 0.5f * (1.0f - std::cos(kMorphPi * std::clamp(t, 0.0f, 1.0f)));
+          const int h0 = tail_off % len;
+          const int h1 = (h0 + 1) % len;
+          const float hl = sample_view.left[h0] + frac * (sample_view.left[h1] - sample_view.left[h0]);
+          const float hr = sample_view.right[h0] + frac * (sample_view.right[h1] - sample_view.right[h0]);
+          gl = gl * (1.0f - w_head) + hl * w_head;
+          gr = gr * (1.0f - w_head) + hr * w_head;
+        }
         sample_phase_ += sample_step;
-        if (sample_phase_ >= static_cast<double>(sample_view.length))
-          sample_phase_ -= static_cast<double>(sample_view.length);
+        if (sample_phase_ >= static_cast<double>(len)) {
+          const double loop_span = static_cast<double>(len - xfade);
+          sample_phase_ -= (loop_span > 1.0) ? loop_span : static_cast<double>(len);
+        }
       }
 
       const size_t widx = static_cast<size_t>(write_pos_ & kRingMask);
-      in_prim_l_[widx] = pl;
-      in_prim_r_[widx] = pr;
-      in_guide_l_[widx] = gl;
-      in_guide_r_[widx] = gr;
+      b.in_prim_l[widx] = pl;
+      b.in_prim_r[widx] = pr;
+      b.in_guide_l[widx] = gl;
+      b.in_guide_r[widx] = gr;
       write_pos_++;
       hop_counter_++;
+      if (samples_since_reset_ < kMaxFftSize + 256)
+        samples_since_reset_++;
 
       if (hop_counter_ >= hop_size) {
         hop_counter_ = 0;
@@ -458,18 +507,20 @@ namespace vital {
       }
 
       const size_t ridx = static_cast<size_t>((write_pos_ - static_cast<uint32_t>(fft_size)) & kRingMask);
-      float ol = out_l_[ridx];
-      float or_ = out_r_[ridx];
-      out_l_[ridx] = 0.0f;
-      out_r_[ridx] = 0.0f;
+      float ol = b.out_l[ridx];
+      float or_ = b.out_r[ridx];
+      b.out_l[ridx] = 0.0f;
+      b.out_r[ridx] = 0.0f;
 
-      const float ref_l = swap_roles ? in_guide_l_[ridx] : in_prim_l_[ridx];
-      const float ref_r = swap_roles ? in_guide_r_[ridx] : in_prim_r_[ridx];
+      const float ref_l = swap_roles ? b.in_guide_l[ridx] : b.in_prim_l[ridx];
+      const float ref_r = swap_roles ? b.in_guide_r[ridx] : b.in_prim_r[ridx];
       ol = peakGuard(ol, ref_l);
       or_ = peakGuard(or_, ref_r);
 
-      if (fade_in_samples_ > 0) {
-        const float fade = static_cast<float>(65 - fade_in_samples_) / 64.0f;
+      // Start 64-sample cosine fade-in at exact sample N-1 (first valid OLA output sample!)
+      if (samples_since_reset_ >= fft_size && fade_in_samples_ > 0) {
+        const float t = static_cast<float>(65 - fade_in_samples_) / 64.0f;
+        const float fade = 0.5f * (1.0f - std::cos(kMorphPi * t));
         ol *= fade;
         or_ *= fade;
         fade_in_samples_--;

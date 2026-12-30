@@ -27,7 +27,7 @@
 
 class OscillatorOptions : public SynthSection {
   public:
-    OscillatorOptions(int index) : SynthSection(String("OSC ") + String(index) + " OPTIONS"), index_(index) {
+    OscillatorOptions(int index) : SynthSection(String("OSC ") + String(index) + " OPT"), index_(index) {
       createOffOverlay();
       oscillator_active_ = nullptr;
 
@@ -285,7 +285,7 @@ class SpreadVisualizer : public BarRenderer {
 class OscillatorUnison : public SynthSection {
   public:
     OscillatorUnison(int index, const vital::output_map& mono_modulations, const vital::output_map& poly_modulations) :
-        SynthSection(String("OSC ") + String(index) + " UNISON"), index_(index) {
+        SynthSection(String("OSC ") + String(index) + " UNI"), index_(index) {
       createOffOverlay();
       voices_slider_ = nullptr;
       oscillator_active_ = nullptr;
@@ -344,12 +344,14 @@ class OscillatorUnison : public SynthSection {
       SynthSection::paintBackground(g);
       setLabelFont(g);
 
+      g.setColour(findColour(Skin::kTextComponentBackground, true));
+      g.fillRoundedRectangle(spectral_unison_->getBounds().toFloat(), findValue(Skin::kLabelBackgroundRounding));
       drawTextComponentBackground(g, stack_style_->getBounds(), true);
       drawTextComponentBackground(g, detune_range_->getBounds(), true);
       drawLabelForComponent(g, TRANS("STACK"), stack_style_.get(), true);
       drawLabelForComponent(g, TRANS("DETUNE RANGE"), detune_range_.get(), true);
       drawLabelForComponent(g, TRANS("UNISON BLEND"), blend_.get());
-      drawLabelForComponent(g, TRANS("STEREO UNISON"), stereo_spread_.get());
+      drawLabelForComponent(g, TRANS("STEREO"), stereo_spread_.get());
       drawLabelForComponent(g, TRANS("TABLE SPREAD"), frame_spread_.get());
       drawLabelForComponent(g, TRANS("DIST SPREAD"), distortion_spread_.get());
       drawLabelForComponent(g, TRANS("SPECT SPREAD"), spectral_morph_spread_.get());
@@ -367,8 +369,8 @@ class OscillatorUnison : public SynthSection {
       int knob_section_height = getKnobSectionHeight();
       int title_width = getTitleWidth();
       int widget_margin = getWidgetMargin();
-      int row_height = std::min(knob_section_height, std::max(1, getHeight() / 2));
-      float knob_scale = vital::utils::clamp(row_height / 66.0f, 0.45f, 1.0f);
+      int row_height = std::max(1, getHeight() / 2);
+      float knob_scale = vital::utils::clamp(row_height / (66.0f * std::max(0.4f, size_ratio_)), 0.55f, 1.0f);
       blend_->setKnobSizeScale(knob_scale);
       stereo_spread_->setKnobSizeScale(knob_scale);
       frame_spread_->setKnobSizeScale(knob_scale);
@@ -383,19 +385,21 @@ class OscillatorUnison : public SynthSection {
       stack_style_->setBounds(title_width + widget_margin, widget_margin, text_width, text_height_top);
       detune_range_->setBounds(title_width + widget_margin, detune_y, text_width, text_height_bot);
 
-      int controls_x = detune_range_->getRight();
-      int knob_area_w = std::max(0, getWidth() - controls_x);
-      placeKnobsInArea(Rectangle<int>(controls_x, 0, knob_area_w, row_height),
-                       { blend_.get(), nullptr, nullptr, nullptr });
+      int controls_x = detune_range_->getRight() + widget_margin;
+      int knob_area_w = std::max(0, getWidth() - controls_x - widget_margin);
+      // Put SPECTRAL UNISON button + SpreadVisualizer cleanly on top row; all 5 knobs side-by-side on bottom row!
+      int spec_btn_w = std::clamp(knob_area_w / 4, static_cast<int>(std::round(84.0f * size_ratio_)),
+                                  static_cast<int>(std::round(156.0f * size_ratio_)));
+      int vis_h = std::max(1, row_height - 2 * widget_margin);
+      spectral_unison_->setBounds(controls_x, widget_margin, spec_btn_w, vis_h);
+      int vis_x = spectral_unison_->getRight() + widget_margin;
+      spread_visualizer_->setBounds(vis_x, widget_margin, std::max(0, getWidth() - widget_margin - vis_x), vis_h);
 
-      int knob_y2 = getHeight() - row_height;
-      placeKnobsInArea(Rectangle<int>(controls_x, knob_y2, knob_area_w, row_height),
-                       { stereo_spread_.get(), frame_spread_.get(),
+      int knob_row_y = row_height;
+      int knob_row_h = std::max(1, std::min(knob_section_height, getHeight() - knob_row_y));
+      placeKnobsInArea(Rectangle<int>(controls_x, knob_row_y, knob_area_w, knob_row_h),
+                       { blend_.get(), stereo_spread_.get(), frame_spread_.get(),
                          spectral_morph_spread_.get(), distortion_spread_.get() });
-
-      int vis_w = std::max(0, distortion_spread_->getRight() - frame_spread_->getX());
-      int vis_h = std::max(0, row_height - 2 * widget_margin);
-      spread_visualizer_->setBounds(frame_spread_->getX(), widget_margin, vis_w, vis_h);
     }
 
     void passOscillatorSection(const OscillatorSection* oscillator) {

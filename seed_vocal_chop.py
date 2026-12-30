@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed flagship `caleb-vocal-chop-lead.novasynth` using Caleb's real vocal recording
+"""Seed flagship `vocal-chop-lead.novasynth` using a vocal recording
 (`$NOVA_TEST_WAV`) sliced across C2..D#3 (MIDI 36..51)
 with 2 reverse swell slices (D3/D#3), warm Analog Filter + OTT + Shimmer Reverb +
 Half-Time Pump + all 8 Universal Hardware Macros (verified 8/8 via `--verify-macros`).
@@ -110,11 +110,11 @@ def main() -> int:
         subprocess.run([str(HEADLESS_BIN), "--dump-init", str(init_p)], check=True)
         patch = json.loads(init_p.read_text(encoding="utf-8"))
 
-        patch["preset_name"] = "NOVA Caleb Vocal Chop Lead"
-        patch["author"] = "NOVA Synth / Caleb"
+        patch["preset_name"] = "NOVA Vocal Chop Lead"
+        patch["author"] = "NOVA Synth"
         patch["preset_style"] = "Vocal Chop"
         patch["comments"] = (
-            "Caleb Singing Melody.wav sliced across C2..D#3 (MIDI 36..51, with Reverse Swells on D3/D#3) "
+            "Vocal recording sliced across C2..D#3 (MIDI 36..51, with Reverse Swells on D3/D#3) "
             "through warm Analog Filter, Multiband OTT, Shimmer Reverb, and click-free Half-Time Pump."
         )
         for idx, mname in enumerate(["CUTOFF", "GRIT", "ATTACK", "DECAY", "WIDTH", "SPACE", "PUMP", "AIR"], 1):
@@ -184,9 +184,9 @@ def main() -> int:
         s["nova_pump_rate"] = 1.0  # 1/2 half-time
         s["nova_output_trim_db"] = 4.5
 
-        # Embed Caleb vocal PCM + 16 slices (incl. 2 reverse swells!)
+        # Embed vocal PCM + 16 slices (incl. 2 reverse swells!)
         s["sample"] = {
-            "name": "Caleb Singing Melody",
+            "name": "Vocal Melody",
             "length": int(len(mono)),
             "sample_rate": int(sr),
             "samples": b64_samples,
@@ -222,7 +222,7 @@ def main() -> int:
             s[f"modulation_{idx + 1}_bipolar"] = bip
         s["modulations"] = mods
 
-        out_patch = PATCH_DIR / "caleb-vocal-chop-lead.novasynth"
+        out_patch = PATCH_DIR / "vocal-chop-lead.novasynth"
         out_patch.write_text(json.dumps(patch, separators=(",", ":")), encoding="utf-8")
 
         # 1. Verify multi-slice sequence (forward chops C2, E2, G#2 + reverse swells D3, D#3!)

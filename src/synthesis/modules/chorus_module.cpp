@@ -29,11 +29,10 @@ namespace vital {
     wet_ = 0.0f;
     dry_ = 0.0f;
     last_num_voices_ = 0;
-    int max_samples = kMaxChorusDelay * kMaxSampleRate + 1;
-        
+    // Lazy-allocate MultiDelay buffers on enable() (saves 2 MB/instance when chorus_on == 0).
     for (int i = 0; i < kMaxDelayPairs; ++i) {
       registerOutput(&delay_status_outputs_[i]);
-      delays_[i] = new MultiDelay(max_samples);
+      delays_[i] = new MultiDelay(0);
       addIdleProcessor(delays_[i]);
     }
   }
@@ -72,17 +71,41 @@ namespace vital {
     if (enable) {
       wet_ = 0.0f;
       dry_ = 0.0f;
+      int max_samples = static_cast<int>(kMaxChorusDelay * std::max(kDefaultSampleRate, getSampleRate())) + 1;
+      int num_pairs = std::clamp(voices_ ? static_cast<int>(voices_->value()) : 1, 1, kMaxDelayPairs);
+      for (int i = 0; i < num_pairs; ++i)
+        delays_[i]->ensureAllocated(max_samples);
 
       for (int i = 0; i < kMaxDelayPairs; ++i)
         delays_[i]->hardReset();
     }
   }
 
-  int ChorusModule::getNextNumVoicePairs() {
-    int num_voice_pairs = voices_->value();
+  void ChorusModule::hardReset() {
+    wet_ = 0.0f;
+    dry_ = 0.0f;
+    phase_ = 0.0f;
+    for (int i = 0; i < kMaxDelayPairs; ++i)
+      delays_[i]->hardReset();
+  }
 
-    for (int i = last_num_voices_; i < num_voice_pairs; ++i)
-      delays_[i]->reset(constants::kFullMask);
+  void ChorusModule::setSampleRate(int sample_rate) {
+    SynthModule::setSampleRate(sample_rate);
+    int max_samples = static_cast<int>(kMaxChorusDelay * std::max(kDefaultSampleRate, getSampleRate())) + 1;
+    for (int i = 0; i < kMaxDelayPairs; ++i) {
+      delays_[i]->setSampleRate(sample_rate);
+      delays_[i]->setMaxSamples(max_samples);
+    }
+  }
+
+  int ChorusModule::getNextNumVoicePairs() {
+    int num_voice_pairs = std::clamp(static_cast<int>(voices_->value()), 0, kMaxDelayPairs);
+    int max_samples = static_cast<int>(kMaxChorusDelay * std::max(kDefaultSampleRate, getSampleRate())) + 1;
+
+    for (int i = last_num_voices_; i < num_voice_pairs; ++i) {
+      delays_[i]->ensureAllocated(max_samples);
+      delays_[i]->hardReset();
+    }
 
     last_num_voices_ = num_voice_pairs;
     return num_voice_pairs;

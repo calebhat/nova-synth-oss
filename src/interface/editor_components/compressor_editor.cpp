@@ -16,10 +16,15 @@
 
 #include "compressor_editor.h"
 
+#include "fonts.h"
+#include "nova_type.h"
 #include "skin.h"
 #include "shaders.h"
 #include "synth_gui_interface.h"
 #include "utils.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
   float getOpenGlYForDb(float db) {
@@ -59,7 +64,131 @@ namespace {
 
     return format.toStdString() + suffix;
   }
+
+  std::string formatRatioString(float ratio) {
+    if (ratio >= 0.99f)
+      return "INF:1";
+    if (ratio >= 0.005f) {
+      float denom = std::max(0.01f, 1.0f - ratio);
+      float comp_ratio = std::min(99.9f, 1.0f / denom);
+      return String(comp_ratio, 1).toStdString() + ":1";
+    }
+    if (ratio > -0.005f)
+      return "1.0:1";
+    int exp_pct = static_cast<int>(std::lround(-ratio * 100.0f));
+    return "EXP " + std::to_string(exp_pct) + "%";
+  }
+
+  const char* getParamNameForDragPoint(int point) {
+    switch (point) {
+      case 1: return "compressor_low_upper_threshold";
+      case 2: return "compressor_band_upper_threshold";
+      case 3: return "compressor_high_upper_threshold";
+      case 4: return "compressor_low_lower_threshold";
+      case 5: return "compressor_band_lower_threshold";
+      case 6: return "compressor_high_lower_threshold";
+      case 7: return "compressor_low_upper_ratio";
+      case 8: return "compressor_band_upper_ratio";
+      case 9: return "compressor_high_upper_ratio";
+      case 10: return "compressor_low_lower_ratio";
+      case 11: return "compressor_band_lower_ratio";
+      case 12: return "compressor_high_lower_ratio";
+      default: return nullptr;
+    }
+  }
+
+  float computeBandDeltaDb(vital::poly_float in_rms, vital::poly_float out_rms) {
+    float in_mag = std::max(in_rms[0], in_rms[1]);
+    float out_mag = std::max(out_rms[0], out_rms[1]);
+    if (in_mag <= 0.0005f || out_mag <= 1e-6f)
+      return 0.0f;
+    float db = 20.0f * std::log10(out_mag / in_mag);
+    return std::clamp(db, -36.0f, 24.0f);
+  }
 } // namespace
+
+CompressorEditor::MeterOverlay::MeterOverlay()
+    : OpenGlImageComponent("compressor_meter_overlay") {
+  setInterceptsMouseClicks(false, false);
+  setUseAlpha(true);
+}
+
+bool CompressorEditor::MeterOverlay::updateState(bool active, bool low_active, bool high_active,
+                                                 float low_gr_db, float band_gr_db, float high_gr_db,
+                                                 float size_ratio) {
+  bool changed = (active != active_) || (low_active != low_active_) || (high_active != high_active_) ||
+                 (std::abs(low_gr_db - low_gr_db_) >= 0.25f) ||
+                 (std::abs(band_gr_db - band_gr_db_) >= 0.25f) ||
+                 (std::abs(high_gr_db - high_gr_db_) >= 0.25f) ||
+                 (std::abs(size_ratio - size_ratio_) >= 0.02f);
+  if (!changed)
+    return false;
+  active_ = active;
+  low_active_ = low_active;
+  high_active_ = high_active;
+  low_gr_db_ = low_gr_db;
+  band_gr_db_ = band_gr_db;
+  high_gr_db_ = high_gr_db;
+  size_ratio_ = size_ratio;
+  redrawImage(true);
+  return true;
+}
+
+void CompressorEditor::MeterOverlay::paint(Graphics& g) {
+  float width = static_cast<float>(getWidth());
+  float height = static_cast<float>(getHeight());
+  if (width < 48.0f || height < 36.0f)
+    return;
+
+  float scale = std::clamp(size_ratio_, 0.52f, 3.0f);
+  float active_area = 1.0f - 4.0f * CompressorEditor::kCompressorAreaBuffer;
+  float active_section_width = active_area / CompressorEditor::kMaxBands;
+
+  int low_start = static_cast<int>(std::round(CompressorEditor::kCompressorAreaBuffer * width));
+  int low_end = static_cast<int>(std::round((CompressorEditor::kCompressorAreaBuffer + active_section_width) * width));
+  int band_start = static_cast<int>(std::round((2.0f * CompressorEditor::kCompressorAreaBuffer + active_section_width) * width));
+  int band_end = static_cast<int>(width) - band_start;
+  int high_start = static_cast<int>(width) - low_end;
+  int high_end = static_cast<int>(width) - low_start;
+
+  if (!low_active_)
+    band_start = low_start;
+  if (!high_active_)
+    band_end = high_end;
+
+  Font lbl_font = NovaType::paramLabel(std::clamp(9.2f * scale, 5.8f, 20.0f));
+  int lbl_h = std::max(7, static_cast<int>(std::round(12.5f * scale)));
+  int bot_y = static_cast<int>(height) - lbl_h - 2;
+  int top_y = 2;
+
+  auto drawBandInfo = [&](int x0, int x1, const char* name, float delta_db) {
+    int cw = x1 - x0;
+    if (cw < 20)
+      return;
+    g.setFont(lbl_font);
+    g.setColour(active_ ? Colour(0x99c9cdd3) : Colour(0x558e939b));
+    g.drawText(name, x0, bot_y, cw, lbl_h, Justification::centred, false);
+
+    if (active_ && std::abs(delta_db) >= 0.3f) {
+      String txt = (delta_db < 0.0f) ? String(delta_db, 1) : ("+" + String(delta_db, 1));
+      Colour col = (delta_db < 0.0f) ? Colour(0xffffb340) : Colour(0xff30d158);
+      int pw = std::min(cw, std::max(28, static_cast<int>(std::round(34.0f * scale))));
+      Rectangle<float> pr(x0 + (cw - pw) * 0.5f, static_cast<float>(top_y),
+                          static_cast<float>(pw), static_cast<float>(lbl_h));
+      g.setColour(Colour(0xaa0a0b0d));
+      g.fillRoundedRectangle(pr, 3.0f);
+      g.setColour(col);
+      g.drawText(txt, pr.toNearestInt(), Justification::centred, false);
+    }
+  };
+
+  if (low_active_)
+    drawBandInfo(low_start, low_end, "LOW", low_gr_db_);
+  const char* mid_name = (!low_active_ && !high_active_) ? "FULL" : "MID";
+  drawBandInfo(band_start, band_end, mid_name, band_gr_db_);
+  if (high_active_)
+    drawBandInfo(high_start, high_end, "HIGH", high_gr_db_);
+}
 
 CompressorEditor::CompressorEditor() : hover_quad_(Shaders::kColorFragment),
                                        input_dbs_(kNumChannels, Shaders::kColorFragment),
@@ -72,10 +201,14 @@ CompressorEditor::CompressorEditor() : hover_quad_(Shaders::kColorFragment),
   addAndMakeVisible(output_dbs_);
   addAndMakeVisible(thresholds_);
   addAndMakeVisible(ratio_lines_);
+  addAndMakeVisible(meter_overlay_);
 
   parent_ = nullptr;
   section_parent_ = nullptr;
   hover_ = kNone;
+  active_drag_point_ = kNone;
+  drag_all_thresholds_ = false;
+  meter_frame_div_ = 0;
   animate_ = false;
   high_band_active_ = true;
   low_band_active_ = true;
@@ -142,13 +275,54 @@ CompressorEditor::DragPoint CompressorEditor::getHoverPoint(const MouseEvent& e)
   return kNone;
 }
 
+void CompressorEditor::beginDragGesture(DragPoint point, bool all_thresholds) {
+  if (parent_ == nullptr || parent_->getSynth() == nullptr)
+    return;
+  SynthBase* synth = parent_->getSynth();
+  active_drag_point_ = point;
+  drag_all_thresholds_ = all_thresholds;
+  if (all_thresholds) {
+    for (int p = kLowUpperThreshold; p <= kHighLowerThreshold; ++p) {
+      if (const char* name = getParamNameForDragPoint(p))
+        synth->beginChangeGesture(name);
+    }
+  }
+  else if (const char* name = getParamNameForDragPoint(static_cast<int>(point))) {
+    synth->beginChangeGesture(name);
+  }
+}
+
+void CompressorEditor::endDragGesture() {
+  if (active_drag_point_ == kNone)
+    return;
+  if (parent_ != nullptr && parent_->getSynth() != nullptr) {
+    SynthBase* synth = parent_->getSynth();
+    if (drag_all_thresholds_) {
+      for (int p = kLowUpperThreshold; p <= kHighLowerThreshold; ++p) {
+        if (const char* name = getParamNameForDragPoint(p))
+          synth->endChangeGesture(name);
+      }
+    }
+    else if (const char* name = getParamNameForDragPoint(static_cast<int>(active_drag_point_))) {
+      synth->endChangeGesture(name);
+    }
+  }
+  active_drag_point_ = kNone;
+  drag_all_thresholds_ = false;
+}
+
 void CompressorEditor::mouseDown(const MouseEvent& e) {
+  hover_ = getHoverPoint(e);
   last_mouse_position_ = e.getPosition();
+  if (hover_ != kNone)
+    beginDragGesture(hover_, e.mods.isShiftDown());
   mouseDrag(e);
 }
 
 void CompressorEditor::mouseDoubleClick(const MouseEvent& e) {
+  (void)e;
   if (isRatio(hover_)) {
+    beginDragGesture(hover_, false);
     switch (hover_) {
       case kLowUpperRatio:
         setLowUpperRatio(0.0f);
@@ -171,6 +345,7 @@ void CompressorEditor::mouseDoubleClick(const MouseEvent& e) {
       default:
         break;
     }
+    endDragGesture();
   }
 }
 
@@ -246,10 +421,13 @@ void CompressorEditor::mouseDrag(const MouseEvent& e) {
 }
 
 void CompressorEditor::mouseUp(const MouseEvent& e) {
+  (void)e;
+  endDragGesture();
   if (isRatio(hover_))
     setMouseCursor(MouseCursor::BottomEdgeResizeCursor);
 
-  section_parent_->hidePopupDisplay(true);
+  if (section_parent_)
+    section_parent_->hidePopupDisplay(true);
 }
 
 void CompressorEditor::mouseExit(const MouseEvent& e) {
@@ -266,6 +444,26 @@ void CompressorEditor::paintBackground(Graphics& g) {
     int y = getHeight() * t;
     g.fillRect(0, y, getWidth(), 1);
   }
+
+  // Subtle dB reference ticks along the left margin (0 / -12 / -24 / -48 dB).
+  if (getWidth() >= 60 && getHeight() >= 36) {
+    float scale = std::clamp(size_ratio_, 0.52f, 3.0f);
+    g.setFont(NovaType::paramLabel(std::clamp(8.8f * scale, 5.5f, 18.0f)));
+    g.setColour(findColour(Skin::kLabelText, true).withAlpha(0.72f));
+    static const struct { float db; const char* lbl; } kDbTicks[4] = {
+      { 0.0f, "0" },
+      { -12.0f, "-12" },
+      { -24.0f, "-24" },
+      { -48.0f, "-48" }
+    };
+    int tw = std::max(14, static_cast<int>(std::round(26.0f * scale)));
+    int th = std::max(7, static_cast<int>(std::round(11.0f * scale)));
+    for (const auto& tick : kDbTicks) {
+      int ty = static_cast<int>(std::round(getYForDb(tick.db)));
+      int draw_y = std::clamp(ty - th / 2, 1, std::max(1, getHeight() - th - 1));
+      g.drawText(tick.lbl, 2, draw_y, tw, th, Justification::centredLeft, false);
+    }
+  }
 }
 
 void CompressorEditor::resized() {
@@ -275,6 +473,8 @@ void CompressorEditor::resized() {
   output_dbs_.setBounds(getLocalBounds());
   thresholds_.setBounds(getLocalBounds());
   ratio_lines_.setBounds(getLocalBounds());
+  meter_overlay_.setBounds(getLocalBounds());
+  meter_overlay_.redrawImage(true);
 }
 
 void CompressorEditor::init(OpenGlWrapper& open_gl) {
@@ -284,10 +484,12 @@ void CompressorEditor::init(OpenGlWrapper& open_gl) {
   output_dbs_.init(open_gl);
   thresholds_.init(open_gl);
   ratio_lines_.init(open_gl);
+  meter_overlay_.init(open_gl);
 }
 
 void CompressorEditor::render(OpenGlWrapper& open_gl, bool animate) {
   renderCompressor(open_gl, animate);
+  meter_overlay_.render(open_gl, animate);
   renderCorners(open_gl, animate);
 }
 
@@ -506,6 +708,14 @@ void CompressorEditor::renderCompressor(OpenGlWrapper& open_gl, bool animate) {
 
   input_dbs_.setColor(findColour(Skin::kWidgetPrimary2, true));
   input_dbs_.render(open_gl, animate);
+
+  if ((++meter_frame_div_ & 1) == 0) {
+    float low_gr = computeBandDeltaDb(low_rms, scaled_low_rms);
+    float band_gr = computeBandDeltaDb(band_rms, scaled_band_rms);
+    float high_gr = computeBandDeltaDb(high_rms, scaled_high_rms);
+    meter_overlay_.updateState(active_, low_band_active_, high_band_active_,
+                               low_gr, band_gr, high_gr, size_ratio_);
+  }
 }
 
 void CompressorEditor::destroy(OpenGlWrapper& open_gl) {
@@ -514,7 +724,23 @@ void CompressorEditor::destroy(OpenGlWrapper& open_gl) {
   input_dbs_.destroy(open_gl);
   output_dbs_.destroy(open_gl);
   thresholds_.destroy(open_gl);
-  ratio_lines_.destroy(open_gl);  
+  ratio_lines_.destroy(open_gl);
+  meter_overlay_.destroy(open_gl);
+}
+
+void CompressorEditor::setHighBandActive(bool active) {
+  high_band_active_ = active;
+  meter_overlay_.updateState(active_, low_band_active_, high_band_active_, 0.0f, 0.0f, 0.0f, size_ratio_);
+}
+
+void CompressorEditor::setLowBandActive(bool active) {
+  low_band_active_ = active;
+  meter_overlay_.updateState(active_, low_band_active_, high_band_active_, 0.0f, 0.0f, 0.0f, size_ratio_);
+}
+
+void CompressorEditor::setActive(bool active) {
+  active_ = active;
+  meter_overlay_.updateState(active_, low_band_active_, high_band_active_, 0.0f, 0.0f, 0.0f, size_ratio_);
 }
 
 void CompressorEditor::setAllValues(vital::control_map& controls) {
@@ -620,42 +846,54 @@ void CompressorEditor::setLowUpperRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   low_upper_ratio_ = vital::utils::clamp(ratio, kMinUpperRatio, kMaxUpperRatio);
-  synth->valueChangedInternal("compressor_low_upper_ratio", ratio);
+  synth->valueChangedInternal("compressor_low_upper_ratio", low_upper_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(low_upper_ratio_), BubbleComponent::below, true);
 }
 
 void CompressorEditor::setBandUpperRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   band_upper_ratio_ = vital::utils::clamp(ratio, kMinUpperRatio, kMaxUpperRatio);
-  synth->valueChangedInternal("compressor_band_upper_ratio", ratio);
+  synth->valueChangedInternal("compressor_band_upper_ratio", band_upper_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(band_upper_ratio_), BubbleComponent::below, true);
 }
 
 void CompressorEditor::setHighUpperRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   high_upper_ratio_ = vital::utils::clamp(ratio, kMinUpperRatio, kMaxUpperRatio);
-  synth->valueChangedInternal("compressor_high_upper_ratio", ratio);
+  synth->valueChangedInternal("compressor_high_upper_ratio", high_upper_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(high_upper_ratio_), BubbleComponent::below, true);
 }
 
 void CompressorEditor::setLowLowerRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   low_lower_ratio_ = vital::utils::clamp(ratio, kMinLowerRatio, kMaxLowerRatio);
-  synth->valueChangedInternal("compressor_low_lower_ratio", ratio);
+  synth->valueChangedInternal("compressor_low_lower_ratio", low_lower_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(low_lower_ratio_), BubbleComponent::below, true);
 }
 
 void CompressorEditor::setBandLowerRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   band_lower_ratio_ = vital::utils::clamp(ratio, kMinLowerRatio, kMaxLowerRatio);
-  synth->valueChangedInternal("compressor_band_lower_ratio", ratio);
+  synth->valueChangedInternal("compressor_band_lower_ratio", band_lower_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(band_lower_ratio_), BubbleComponent::below, true);
 }
 
 void CompressorEditor::setHighLowerRatio(float ratio) {
   SynthBase* synth = parent_->getSynth();
 
   high_lower_ratio_ = vital::utils::clamp(ratio, kMinLowerRatio, kMaxLowerRatio);
-  synth->valueChangedInternal("compressor_high_lower_ratio", ratio);
+  synth->valueChangedInternal("compressor_high_lower_ratio", high_lower_ratio_);
+  if (section_parent_)
+    section_parent_->showPopupDisplay(this, formatRatioString(high_lower_ratio_), BubbleComponent::below, true);
 }
 
 String CompressorEditor::formatValue(float value) {

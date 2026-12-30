@@ -158,6 +158,8 @@ namespace vital {
       static constexpr int kNumPolyPhase = kMaxUnison / 2;
       static constexpr int kNumBuffers = kNumPolyPhase * poly_float::kSize;
       static constexpr int kSpectralBufferSize = Wavetable::kWaveformSize * 2 / poly_float::kSize + poly_float::kSize;
+      static constexpr int kFourierChunkSize = 4;
+      static constexpr int kNumFourierChunks = (kNumBuffers + 1 + kFourierChunkSize - 1) / kFourierChunkSize;
       static const mono_float kStackMultipliers[kNumUnisonStackTypes][kNumPolyPhase];
 
       struct VoiceBlock {
@@ -208,6 +210,7 @@ namespace vital {
       static bool usesDistortionPhase(DistortionType distortion_type);
 
       SynthOscillator(Wavetable* wavetable);
+      SynthOscillator(const SynthOscillator& other);
 
       void reset(poly_mask reset_mask, poly_int sample);
       void reset(poly_mask reset_mask) override;
@@ -309,8 +312,11 @@ namespace vital {
       Output* second_mod_oscillator_;
       Output* sample_;
     
-      poly_float fourier_frames1_[kNumBuffers + 1][kSpectralBufferSize];
-      poly_float fourier_frames2_[kNumBuffers + 1][kSpectralBufferSize];
+      poly_float* getOrAllocFourierBuffer(int bank, int buffer_index);
+
+      // Chunked lazy allocation (4 slots/chunk, stable addresses — saves up to 56 MB/instance!).
+      std::unique_ptr<poly_float[][kSpectralBufferSize]> fourier_chunks1_[kNumFourierChunks];
+      std::unique_ptr<poly_float[][kSpectralBufferSize]> fourier_chunks2_[kNumFourierChunks];
       std::shared_ptr<FourierTransform> fourier_transform_;
       std::shared_ptr<Output> phase_inc_buffer_;
       std::shared_ptr<PhaseBuffer> phase_buffer_;

@@ -1,6 +1,9 @@
 /* NOVA Synth Live Bidirectional Local JSON IPC Server (GPLv3) */
 
 #include "nova_ipc_server.h"
+#if NOVA_FX_PLUGIN
+#include "nova_neural_timbre.h"
+#endif
 
 #include "JuceHeader.h"
 #if !HEADLESS
@@ -666,6 +669,9 @@ json NovaIpcServer::dispatchCommand(const json& req) {
     const int dmode = std::clamp(snap.detected_mode.load(std::memory_order_relaxed), 0, 3);
     const float pitch_snap_val = snap.nova_pitch_snap.load(std::memory_order_relaxed);
     const float pitch_speed_val = snap.nova_pitch_speed.load(std::memory_order_relaxed);
+    const float pitch_smooth_val = snap.nova_pitch_smooth.load(std::memory_order_relaxed);
+    const float pitch_humanize_val = snap.nova_pitch_humanize.load(std::memory_order_relaxed);
+    const int pitch_note_mask_val = snap.nova_pitch_note_mask.load(std::memory_order_relaxed);
     const float pitch_mix_val = snap.nova_pitch_mix.load(std::memory_order_relaxed);
     const float formant_val = snap.nova_formant_shift.load(std::memory_order_relaxed);
     const float vocal_dbl_val = snap.nova_vocal_double.load(std::memory_order_relaxed);
@@ -673,6 +679,11 @@ json NovaIpcServer::dispatchCommand(const json& req) {
     const int harmony_mode_val = snap.nova_harmony_mode.load(std::memory_order_relaxed);
     const float vocoder_mix_val = snap.nova_vocoder_mix.load(std::memory_order_relaxed);
     const int vocoder_mode_val = snap.nova_vocoder_mode.load(std::memory_order_relaxed);
+    const float midi_vocal_mix_val = snap.nova_midi_vocal_mix.load(std::memory_order_relaxed);
+    const float midi_vocal_formant_val = snap.nova_midi_vocal_formant.load(std::memory_order_relaxed);
+    const float neural_timbre_mix_val = snap.nova_neural_timbre_mix.load(std::memory_order_relaxed);
+    const float neural_timbre_formant_val = snap.nova_neural_timbre_formant.load(std::memory_order_relaxed);
+    const float neural_timbre_preserve_val = snap.nova_neural_timbre_preserve.load(std::memory_order_relaxed);
 
     json macros = json::object();
     for (int i = 0; i < vital::kNumTotalMacros; ++i) {
@@ -682,17 +693,26 @@ json NovaIpcServer::dispatchCommand(const json& req) {
       });
     }
 
+    const float pump_shape_val = snap.nova_pump_shape.load(std::memory_order_relaxed);
+    const int stutter_clean_val = snap.nova_stutter_clean.load(std::memory_order_relaxed);
+    const int comp_stereo_link_val = snap.nova_comp_stereo_link.load(std::memory_order_relaxed);
+    const float comp_sc_hpf_hz_val = snap.nova_comp_sc_hpf_hz.load(std::memory_order_relaxed);
+
     json producer_bus = json::object({
       {"nova_sub_mono_hz", snap.nova_sub_mono_hz.load(std::memory_order_relaxed)},
       {"nova_pocket_hpf_hz", snap.nova_pocket_hpf_hz.load(std::memory_order_relaxed)},
       {"nova_pump_depth", snap.nova_pump_depth.load(std::memory_order_relaxed)},
       {"nova_pump_rate", snap.nova_pump_rate.load(std::memory_order_relaxed)},
+      {"nova_pump_shape", pump_shape_val},
       {"nova_output_trim_db", snap.nova_output_trim_db.load(std::memory_order_relaxed)}
     });
 
     json pitch_fx = json::object({
       {"nova_pitch_snap", pitch_snap_val},
       {"nova_pitch_speed", pitch_speed_val},
+      {"nova_pitch_smooth", pitch_smooth_val},
+      {"nova_pitch_humanize", pitch_humanize_val},
+      {"nova_pitch_note_mask", static_cast<float>(pitch_note_mask_val)},
       {"nova_formant_shift", formant_val},
       {"nova_pitch_mix", pitch_mix_val},
       {"nova_vocal_double", vocal_dbl_val},
@@ -700,6 +720,11 @@ json NovaIpcServer::dispatchCommand(const json& req) {
       {"nova_harmony_mode", static_cast<float>(harmony_mode_val)},
       {"nova_vocoder_mix", vocoder_mix_val},
       {"nova_vocoder_mode", static_cast<float>(vocoder_mode_val)},
+      {"nova_midi_vocal_mix", midi_vocal_mix_val},
+      {"nova_midi_vocal_formant", midi_vocal_formant_val},
+      {"nova_neural_timbre_mix", neural_timbre_mix_val},
+      {"nova_neural_timbre_formant", neural_timbre_formant_val},
+      {"nova_neural_timbre_preserve", neural_timbre_preserve_val},
       {"nova_key_root", static_cast<float>(kroot)},
       {"nova_key_scale", static_cast<float>(kscale)}
     });
@@ -758,6 +783,15 @@ json NovaIpcServer::dispatchCommand(const json& req) {
       {"nova_pitch_mix", pitch_mix_val},
       {"nova_vocoder_mix", vocoder_mix_val},
       {"nova_vocoder_mode", vocoder_mode_val},
+      {"nova_midi_vocal_mix", midi_vocal_mix_val},
+      {"nova_midi_vocal_formant", midi_vocal_formant_val},
+      {"nova_neural_timbre_mix", neural_timbre_mix_val},
+      {"nova_neural_timbre_formant", neural_timbre_formant_val},
+      {"nova_neural_timbre_preserve", neural_timbre_preserve_val},
+      {"nova_pump_shape", pump_shape_val},
+      {"nova_stutter_clean", stutter_clean_val},
+      {"nova_comp_stereo_link", comp_stereo_link_val},
+      {"nova_comp_sc_hpf_hz", comp_sc_hpf_hz_val},
       {"attack_ms", snap.attack_ms.load(std::memory_order_relaxed)},
       {"decay_ms", snap.decay_ms.load(std::memory_order_relaxed)},
       {"space_ms", snap.space_ms.load(std::memory_order_relaxed)},
@@ -1509,6 +1543,71 @@ json NovaIpcServer::executeOnMessageThread(const json& req) {
     }
     scheduleGuiRefresh(false);
     return json::object({{"ok", true}, {"source", "freeze"}});
+  }
+
+  if (cmd == "load_neural_model") {
+#if NOVA_FX_PLUGIN
+    vital::SoundEngine* eng = plugin_->getEngine();
+    vital::NovaNeuralTimbreProcessor* neural = eng ? eng->getNovaNeuralTimbre() : nullptr;
+    if (!neural)
+      return json::object({{"ok", false}, {"error", "no_neural_timbre_processor"}});
+    std::string mpath = req.value("path", std::string(""));
+    std::string err;
+    if (!neural->loadModelFile(mpath, &err))
+      return json::object({{"ok", false}, {"error", err}});
+    if (req.count("mix") && req["mix"].is_number()) {
+      float mv = std::clamp(req["mix"].get<float>(), 0.0f, 1.0f);
+      plugin_->valueChangedExternal("nova_neural_timbre_mix", mv);
+      plugin_->setValueNotifyHost("nova_neural_timbre_mix", mv);
+    }
+    auto info = neural->getModelInfo();
+    return json::object({
+      {"ok", true},
+      {"loaded", info.loaded},
+      {"path", info.path},
+      {"name", info.name},
+      {"num_layers", info.num_layers},
+      {"input_dim", info.input_dim},
+      {"output_dim", info.output_dim},
+      {"has_stateful_layers", info.has_stateful_layers}
+    });
+#else
+    return json::object({{"ok", false}, {"error", "fx_only"}});
+#endif
+  }
+
+  if (cmd == "clear_neural_model") {
+#if NOVA_FX_PLUGIN
+    vital::SoundEngine* eng = plugin_->getEngine();
+    vital::NovaNeuralTimbreProcessor* neural = eng ? eng->getNovaNeuralTimbre() : nullptr;
+    if (neural)
+      neural->clearModel();
+    return json::object({{"ok", true}, {"loaded", false}});
+#else
+    return json::object({{"ok", false}, {"error", "fx_only"}});
+#endif
+  }
+
+  if (cmd == "get_neural_model_status") {
+#if NOVA_FX_PLUGIN
+    vital::SoundEngine* eng = plugin_->getEngine();
+    vital::NovaNeuralTimbreProcessor* neural = eng ? eng->getNovaNeuralTimbre() : nullptr;
+    if (!neural)
+      return json::object({{"ok", false}, {"loaded", false}});
+    auto info = neural->getModelInfo();
+    return json::object({
+      {"ok", true},
+      {"loaded", info.loaded},
+      {"path", info.path},
+      {"name", info.name},
+      {"num_layers", info.num_layers},
+      {"input_dim", info.input_dim},
+      {"output_dim", info.output_dim},
+      {"has_stateful_layers", info.has_stateful_layers}
+    });
+#else
+    return json::object({{"ok", true}, {"loaded", false}, {"fx_only", true}});
+#endif
   }
 
   return json::object({{"ok", false}, {"error", "unknown_cmd: " + cmd}});

@@ -72,15 +72,17 @@ class LogoButton : public Button {
       Rectangle<float> bounds = getLocalBounds().toFloat();
       Colour text_colour = hover ? Colour(0xffffffff) : Colour(0xffeef1f5);
 
-      float word_sz = std::clamp(bounds.getHeight() * 0.48f, 10.5f, 16.5f);
+      float h = bounds.getHeight();
+      float w = bounds.getWidth();
+      float word_sz = std::clamp(h * 0.46f, 6.5f, 18.0f);
       Font word_font = Fonts::instance()->proportional_title_regular()
                            .withPointHeight(word_sz)
-                           .withExtraKerningFactor(0.14f);
+                           .withExtraKerningFactor(0.10f);
       String word = "NOVA";
       float word_w = word_font.getStringWidthFloat(word);
       g.setColour(text_colour);
       g.setFont(word_font);
-      g.drawText(word, Rectangle<float>(bounds.getX() + 1.0f, bounds.getY(), word_w + 3.0f, bounds.getHeight()),
+      g.drawText(word, Rectangle<float>(bounds.getX() + 1.0f, bounds.getY(), word_w + 2.0f, h),
                  Justification::centredLeft, false);
 
 #if NOVA_FX_PLUGIN
@@ -100,10 +102,11 @@ class LogoButton : public Button {
                      : (signal_mode_ == 2) ? Colour(0xff30d158)
                                            : Colour(0xffffb340);
 #endif
-      float pill_x = bounds.getX() + word_w + std::max(7.0f, bounds.getHeight() * 0.28f);
-      float pill_h = std::max(14.0f, bounds.getHeight() - 4.0f);
+      float gap_px = std::max(3.0f, h * 0.22f);
+      float pill_x = bounds.getX() + word_w + gap_px;
+      float pill_h = std::max(10.0f, h - std::max(2.0f, h * 0.14f));
       float pill_y = bounds.getCentreY() - pill_h * 0.5f;
-      float pill_w = std::max(44.0f, bounds.getRight() - pill_x - 1.0f);
+      float pill_w = std::max(20.0f, w - (pill_x - bounds.getX()) - 1.0f);
       Rectangle<float> pill(pill_x, pill_y, pill_w, pill_h);
       float radius = pill_h * 0.5f;
 
@@ -112,8 +115,8 @@ class LogoButton : public Button {
       g.setColour(pill_accent.withAlpha(hover ? 0.85f : 0.62f));
       g.drawRoundedRectangle(pill.reduced(0.5f), radius, 1.0f);
 
-      float dot_r = std::clamp(pill_h * 0.17f, 2.5f, 4.0f);
-      float dot_cx = pill.getX() + dot_r + std::max(6.0f, pill_h * 0.30f);
+      float dot_r = std::clamp(pill_h * 0.16f, 1.6f, 4.0f);
+      float dot_cx = pill.getX() + dot_r + std::max(3.5f, pill_h * 0.24f);
       float dot_cy = pill.getCentreY();
       if (signal_mode_ > 0) {
         g.setColour(led_col.withAlpha(0.32f));
@@ -122,13 +125,20 @@ class LogoButton : public Button {
       g.setColour(led_col);
       g.fillEllipse(dot_cx - dot_r, dot_cy - dot_r, dot_r * 2.0f, dot_r * 2.0f);
 
-      float pill_font_sz = std::clamp(pill_h * 0.54f, 8.5f, 12.5f);
-      g.setFont(NovaType::paramLabel(pill_font_sz));
+      float text_x = dot_cx + dot_r + std::max(2.5f, pill_h * 0.18f);
+      float text_w = std::max(10.0f, pill.getRight() - text_x - std::max(2.0f, pill_h * 0.18f));
+      float pill_font_sz = std::clamp(pill_h * 0.50f, 6.0f, 14.0f);
+      Font pill_font = NovaType::paramLabel(pill_font_sz);
+      float measured_w = pill_font.getStringWidthFloat(mode_label);
+      if (measured_w > text_w && measured_w > 1.0f)
+        pill_font = NovaType::paramLabel(std::max(5.5f, pill_font_sz * (text_w / measured_w)));
+      g.setFont(pill_font);
       g.setColour(pill_text);
-      float text_x = dot_cx + dot_r + std::max(4.0f, pill_h * 0.20f);
-      g.drawText(mode_label,
-                 Rectangle<float>(text_x, pill.getY(), std::max(16.0f, pill.getRight() - text_x - 4.0f), pill.getHeight()),
-                 Justification::centredLeft, false);
+      g.drawFittedText(mode_label,
+                       Rectangle<int>(static_cast<int>(std::floor(text_x)), static_cast<int>(std::floor(pill.getY())),
+                                      std::max(8, static_cast<int>(std::ceil(text_w))),
+                                      std::max(8, static_cast<int>(std::ceil(pill.getHeight())))),
+                       Justification::centredLeft, 1, 0.72f);
 
       if (down) {
         g.setColour(Colour(0x14ffffff));
@@ -398,15 +408,15 @@ void HeaderSection::resized() {
   int width = getWidth();
   if (width <= 0 || height <= 0)
     return;
-  bool compact = (width < static_cast<int>(1240 * r));
+  bool compact = (width < static_cast<int>(1240 * std::max(0.5f, r)));
   int margin = static_cast<int>((compact ? 12 : 16) * r);
   int gap = static_cast<int>((compact ? 10 : 14) * r);
   auto centred = [height](int h) { return (height - h) / 2; };
 
 #if NOVA_FX_PLUGIN
-  int logo_w = static_cast<int>(164 * r);
+  int logo_w = static_cast<int>(176 * r);
 #else
-  int logo_w = static_cast<int>(150 * r);
+  int logo_w = static_cast<int>(158 * r);
 #endif
   int logo_h = static_cast<int>(28 * r);
   logo_section_->setBounds(margin, centred(logo_h), logo_w, logo_h);
@@ -426,7 +436,11 @@ void HeaderSection::resized() {
 
   int control_h = static_cast<int>(30 * r);
   int tabs_x = x;
+#if NOVA_FX_PLUGIN
+  int tabs_w = static_cast<int>((compact ? 426 : 500) * r);
+#else
   int tabs_w = static_cast<int>((compact ? 386 : 454) * r);
+#endif
   tab_selector_->setBounds(tabs_x, centred(control_h), tabs_w, control_h);
   bool tabs_visible = temporary_tab_->getText().isEmpty();
   tab_selector_->setVisible(tabs_visible);
@@ -564,6 +578,22 @@ void HeaderSection::timerCallback() {
 
   updateTrackPill();
   updateSaveToast();
+
+  // Keep Header key badge synced if Card 1 (or IPC/session-key) changed nova_key_root/scale.
+  {
+    auto& controls = gui->getSynth()->getControls();
+    int kr = controls.count("nova_key_root")
+                 ? std::clamp(static_cast<int>(std::lround(controls["nova_key_root"]->value())), 0, 11)
+                 : current_key_root_;
+    int ks = controls.count("nova_key_scale")
+                 ? std::clamp(static_cast<int>(std::lround(controls["nova_key_scale"]->value())), 0, nova_key::kNumScales - 1)
+                 : current_key_scale_;
+    if (kr != current_key_root_ || ks != current_key_scale_) {
+      current_key_root_ = kr;
+      current_key_scale_ = ks;
+      updateKeyBadge();
+    }
+  }
 
   // 60Hz while dragging the window, 30Hz while the save toast fades, otherwise 8Hz.
   int wanted_hz = dragging ? 60 : (toast_showing_ ? 30 : 8);
@@ -710,6 +740,8 @@ void HeaderSection::buttonClicked(Button* clicked_button) {
         }
       }
       nova_key::writeSessionContextAtomic(new_root, new_scale, "nova-synth-gui");
+      if (gui)
+        gui->updateFullGui();
     });
     return;
   }

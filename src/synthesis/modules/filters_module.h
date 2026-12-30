@@ -41,6 +41,7 @@ namespace vital {
       void processSerialBackward(int num_samples);
 
       void init() override;
+      void setDisableComb(bool disable_comb);
       Processor* clone() const override { return new FiltersModule(*this); }
 
       const Value* getFilter1OnValue() const { return filter_1_->getOnValue(); }
@@ -55,6 +56,7 @@ namespace vital {
     protected:
       FilterModule* filter_1_;
       FilterModule* filter_2_;
+      bool disable_comb_ = false;
 
       Value* filter_1_filter_input_;
       Value* filter_2_filter_input_;

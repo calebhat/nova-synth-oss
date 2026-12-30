@@ -50,39 +50,81 @@ namespace {
 
 NovaFxConsole::PitchTelemetryWell::PitchTelemetryWell()
     : OpenGlImageComponent("PitchTelemetryWell") {
-  setInterceptsMouseClicks(false, false);
+  setInterceptsMouseClicks(true, false);
 }
 
-bool NovaFxConsole::PitchTelemetryWell::updateFromTelemetry(float detected_midi, float error_cents,
+bool NovaFxConsole::PitchTelemetryWell::updateFromTelemetry(float detected_midi, float target_midi,
+                                                            float raw_error_cents, float error_cents,
                                                             uint32_t choir_voices, float snap_amt,
-                                                            int key_root, int key_scale,
+                                                            int key_root, int key_scale, int note_mask,
                                                             float harmony_mix, float vocoder_mix,
                                                             int vocoder_mode, uint32_t midi_held_notes) {
   int vmode = std::clamp(vocoder_mode, 0, 3);
-  bool changed = (std::abs(detected_midi - detected_midi_) >= 0.08f) ||
+  int nmask = note_mask & 0x0FFF;
+  bool voiced = detected_midi >= 20.0f;
+  bool changed = voiced || ribbon_has_voiced_ ||
+                 (std::abs(detected_midi - detected_midi_) >= 0.08f) ||
+                 (std::abs(target_midi - target_midi_) >= 0.08f) ||
+                 (std::abs(raw_error_cents - raw_error_cents_) >= 0.35f) ||
                  (std::abs(error_cents - error_cents_) >= 0.35f) ||
                  (choir_voices != choir_voices_) ||
                  (std::abs(snap_amt - snap_amt_) >= 0.01f) ||
                  (key_root != key_root_) ||
                  (key_scale != key_scale_) ||
+                 (nmask != note_mask_) ||
                  ((harmony_mix >= 0.01f) != (harmony_mix_ >= 0.01f)) ||
                  (std::abs(vocoder_mix - vocoder_mix_) >= 0.01f) ||
                  (vmode != vocoder_mode_) ||
                  ((midi_held_notes > 0u) != (midi_held_notes_ > 0u));
   if (!changed)
     return false;
+
   detected_midi_ = detected_midi;
+  target_midi_ = target_midi;
+  raw_error_cents_ = raw_error_cents;
   error_cents_ = error_cents;
   choir_voices_ = choir_voices;
   snap_amt_ = snap_amt;
   key_root_ = key_root;
   key_scale_ = key_scale;
+  note_mask_ = nmask;
   harmony_mix_ = harmony_mix;
   vocoder_mix_ = vocoder_mix;
   vocoder_mode_ = vmode;
   midi_held_notes_ = midi_held_notes;
+
+  ribbon_[static_cast<size_t>(ribbon_head_)] = {
+    voiced,
+    std::clamp(raw_error_cents, -65.0f, 65.0f),
+    std::clamp(error_cents, -65.0f, 65.0f)
+  };
+  ribbon_head_ = (ribbon_head_ + 1) % kRibbonLen;
+  bool any_v = false;
+  for (const auto& s : ribbon_) {
+    if (s.voiced) {
+      any_v = true;
+      break;
+    }
+  }
+  ribbon_has_voiced_ = any_v;
+
   redrawImage(true);
   return true;
+}
+
+void NovaFxConsole::PitchTelemetryWell::mouseDown(const MouseEvent& e) {
+  float w = static_cast<float>(getWidth());
+  float h = static_cast<float>(getHeight());
+  if (w <= 24.0f || h <= 24.0f)
+    return;
+  float strip_top = h - std::max(17.0f, h * 0.21f);
+  if (static_cast<float>(e.y) < strip_top - 2.0f)
+    return;
+  float pad_x = 4.0f;
+  float avail = std::max(12.0f, w - 2.0f * pad_x);
+  int pc = std::clamp(static_cast<int>(std::floor((static_cast<float>(e.x) - pad_x) / (avail / 12.0f))), 0, 11);
+  if (on_toggle_note_)
+    on_toggle_note_(pc);
 }
 
 void NovaFxConsole::PitchTelemetryWell::paint(Graphics& g) {
@@ -91,29 +133,77 @@ void NovaFxConsole::PitchTelemetryWell::paint(Graphics& g) {
   if (w <= 8.0f || h <= 8.0f)
     return;
 
-  float scale = std::clamp(w / 236.0f, 0.72f, 1.35f);
+  float scale = std::clamp(w / 236.0f, 0.52f, 3.0f);
   bool voiced = detected_midi_ >= 20.0f;
   float cx = w * 0.5f;
 
-  // Scale tick ruler (-50 .. 0 .. +50 ct)
-  float meter_y = h * 0.68f;
+  // --- 1. Live Scrolling Dual-Trace Pitch Ribbon (upper well behind note readout) ---
+  float rib_top = 8.0f * scale;
+  float rib_bot = h * 0.44f;
+  float rib_mid = 0.5f * (rib_top + rib_bot);
+  float rib_half = std::max(6.0f, 0.46f * (rib_bot - rib_top));
+  float rib_x0 = 6.0f;
+  float rib_w = std::max(16.0f, w - 12.0f);
+
+  g.setColour(Colour(0x16ffffff));
+  g.drawHorizontalLine(static_cast<int>(std::round(rib_mid)), rib_x0, rib_x0 + rib_w);
+
+  if (ribbon_has_voiced_) {
+    Path raw_path;
+    Path out_path;
+    bool raw_started = false;
+    bool out_started = false;
+    for (int i = 0; i < kRibbonLen; ++i) {
+      int idx = (ribbon_head_ + i) % kRibbonLen;
+      const auto& s = ribbon_[static_cast<size_t>(idx)];
+      if (!s.voiced) {
+        raw_started = false;
+        out_started = false;
+        continue;
+      }
+      float px = rib_x0 + (static_cast<float>(i) / static_cast<float>(kRibbonLen - 1)) * rib_w;
+      float py_raw = rib_mid - (std::clamp(s.raw_ct, -60.0f, 60.0f) / 60.0f) * rib_half;
+      float py_out = rib_mid - (std::clamp(s.out_ct, -60.0f, 60.0f) / 60.0f) * rib_half;
+      if (!raw_started) {
+        raw_path.startNewSubPath(px, py_raw);
+        raw_started = true;
+      }
+      else {
+        raw_path.lineTo(px, py_raw);
+      }
+      if (!out_started) {
+        out_path.startNewSubPath(px, py_out);
+        out_started = true;
+      }
+      else {
+        out_path.lineTo(px, py_out);
+      }
+    }
+    g.setColour(Colour(0x70ffb340));
+    g.strokePath(raw_path, PathStrokeType(1.3f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.setColour(Colour(0xcc10f5b5));
+    g.strokePath(out_path, PathStrokeType(1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+  }
+
+  // --- 2. Dual-Needle Scale Tick Ruler (-50 .. 0 .. +50 ct) ---
+  float meter_y = h * 0.56f;
   float meter_half_w = w * 0.40f;
   g.setColour(Colour(0x22ffffff));
   g.fillRoundedRectangle(cx - meter_half_w, meter_y - 1.5f, meter_half_w * 2.0f, 3.0f, 1.5f);
 
   for (int tick = -50; tick <= 50; tick += 10) {
     float tx = cx + (static_cast<float>(tick) / 50.0f) * meter_half_w;
-    float th = ((tick == 0) ? 12.0f : ((tick % 25 == 0) ? 7.0f : 4.0f)) * scale;
+    float th = ((tick == 0) ? 10.0f : ((tick % 25 == 0) ? 6.0f : 3.5f)) * scale;
     g.setColour(tick == 0 ? Colour(0x9900e5ff) : Colour(0x36ffffff));
     g.drawVerticalLine(static_cast<int>(std::round(tx)), meter_y - th * 0.5f, meter_y + th * 0.5f);
   }
 
-  g.setFont(NovaType::paramLabel(9.0f * scale));
+  g.setFont(NovaType::paramLabel(8.2f * scale));
   g.setColour(Colour(0xff5c6169));
-  int lbl_y = static_cast<int>(std::round(meter_y + 7.0f * scale));
-  int lbl_h = std::max(10, static_cast<int>(std::round(12.0f * scale)));
-  int side_w = std::max(24, static_cast<int>(std::round(28.0f * scale)));
-  int mid_w = std::max(30, static_cast<int>(std::round(36.0f * scale)));
+  int lbl_y = static_cast<int>(std::round(meter_y + 5.0f * scale));
+  int lbl_h = std::max(7, static_cast<int>(std::round(11.0f * scale)));
+  int side_w = std::max(16, static_cast<int>(std::round(28.0f * scale)));
+  int mid_w = std::max(18, static_cast<int>(std::round(36.0f * scale)));
   g.drawText("-50", static_cast<int>(cx - meter_half_w - 8.0f * scale), lbl_y, side_w, lbl_h,
              Justification::centredLeft, false);
   g.drawText("0 ct", static_cast<int>(cx - mid_w * 0.5f), lbl_y, mid_w, lbl_h,
@@ -121,44 +211,70 @@ void NovaFxConsole::PitchTelemetryWell::paint(Graphics& g) {
   g.drawText("+50", static_cast<int>(cx + meter_half_w - side_w + 8.0f * scale), lbl_y, side_w, lbl_h,
              Justification::centredRight, false);
 
-  // Live cent deviation bar & needle
+  // Dual needles: warm amber ghost marker for raw incoming pitch + bright green/cyan needle for corrected pitch
   if (voiced) {
+    float clamped_raw = std::clamp(raw_error_cents_, -50.0f, 50.0f);
     float clamped_ct = std::clamp(error_cents_, -50.0f, 50.0f);
+    float rx = cx + (clamped_raw / 50.0f) * meter_half_w;
     float nx = cx + (clamped_ct / 50.0f) * meter_half_w;
     bool locked_in = std::abs(clamped_ct) <= 8.5f;
     Colour needle_col = locked_in ? Colour(0xff30d158) : Colour(0xff00e5ff);
 
+    // Subtle correction-pull ribbon connecting raw incoming pitch -> corrected pitch
+    float px0 = std::min(rx, nx);
+    float pw = std::abs(rx - nx);
+    if (pw > 1.5f) {
+      g.setColour(Colour(0x38ffb340));
+      g.fillRoundedRectangle(px0, meter_y - 2.5f, pw, 5.0f, 2.0f);
+    }
+
+    // Center deviation glow for corrected pitch
     float bx0 = std::min(cx, nx);
     float bw = std::max(2.0f, std::abs(nx - cx));
     g.setColour(needle_col.withAlpha(0.32f));
     g.fillRoundedRectangle(bx0, meter_y - 3.0f, bw, 6.0f, 2.0f);
 
+    // Raw incoming pitch ghost diamond (amber)
+    float dr = 3.5f * scale;
+    Path raw_diamond;
+    raw_diamond.startNewSubPath(rx, meter_y - dr);
+    raw_diamond.lineTo(rx + dr, meter_y);
+    raw_diamond.lineTo(rx, meter_y + dr);
+    raw_diamond.lineTo(rx - dr, meter_y);
+    raw_diamond.closeSubPath();
+    g.setColour(Colour(0xd8ffb340));
+    g.fillPath(raw_diamond);
+
+    // Corrected output pitch needle
     g.setColour(needle_col);
-    g.fillRoundedRectangle(nx - 1.5f, meter_y - 9.0f * scale, 3.0f, 18.0f * scale, 1.5f);
+    g.fillRoundedRectangle(nx - 1.5f, meter_y - 7.5f * scale, 3.0f, 15.0f * scale, 1.5f);
   }
 
-  // Detected Note Display (top-center)
-  String note_str = voiced ? midiFloatToNoteName(detected_midi_) : String("--");
+  // --- 3. Locked Target Note Display (top-center; uses locked target when SNAP active -> zero flicker!) ---
+  float disp_midi = (snap_amt_ >= 0.05f && target_midi_ >= 20.0f) ? target_midi_ : detected_midi_;
+  String note_str = voiced ? midiFloatToNoteName(disp_midi) : String("--");
   bool in_tune = voiced && std::abs(error_cents_) <= 8.5f;
-  g.setFont(NovaType::display(22.0f * scale));
+  g.setFont(NovaType::display(19.0f * scale));
   g.setColour(voiced ? (in_tune ? Colour(0xff30d158) : Colour(0xfff2f4f7)) : Colour(0xff5c6169));
-  g.drawText(note_str, 0, static_cast<int>(std::round(5.0f * scale)), getWidth(),
-             std::max(22, static_cast<int>(std::round(28.0f * scale))), Justification::centred, false);
+  g.drawText(note_str, 0, static_cast<int>(std::round(3.0f * scale)), getWidth(),
+             std::max(18, static_cast<int>(std::round(24.0f * scale))), Justification::centred, false);
 
-  // Top-left scale target
+  // Top-left scale target (* suffix when custom 12-note override active)
   String key_lbl = NovaType::ascii(String(nova_key::rootName(key_root_)) + " " + String(nova_key::scaleShortName(key_scale_)));
-  g.setFont(NovaType::paramLabel(9.0f * scale));
-  g.setColour(snap_amt_ >= 0.05f ? Colour(0xff00e5ff) : Colour(0xff8e939b));
-  g.drawText(key_lbl, static_cast<int>(std::round(7.0f * scale)), static_cast<int>(std::round(6.0f * scale)),
-             static_cast<int>(std::round(74.0f * scale)), std::max(12, static_cast<int>(std::round(14.0f * scale))),
+  if (note_mask_ > 0)
+    key_lbl += "*";
+  g.setFont(NovaType::paramLabel(8.8f * scale));
+  g.setColour(note_mask_ > 0 ? Colour(0xff10f5b5) : (snap_amt_ >= 0.05f ? Colour(0xff00e5ff) : Colour(0xff8e939b)));
+  g.drawText(key_lbl, static_cast<int>(std::round(6.0f * scale)), static_cast<int>(std::round(5.0f * scale)),
+             static_cast<int>(std::round(78.0f * scale)), std::max(11, static_cast<int>(std::round(13.0f * scale))),
              Justification::centredLeft, false);
 
   // Top-right Choir & Vocoder / MIDI chord-lock badges (stacked cleanly, zero overlap)
-  int badge_w = std::max(46, static_cast<int>(std::round(60.0f * scale)));
-  int badge_h = std::max(12, static_cast<int>(std::round(15.0f * scale)));
-  int badge_x = getWidth() - badge_w - std::max(5, static_cast<int>(std::round(6.0f * scale)));
-  int badge_y = std::max(4, static_cast<int>(std::round(6.0f * scale)));
-  int badge_gap = std::max(2, static_cast<int>(std::round(3.0f * scale)));
+  int badge_w = std::max(32, static_cast<int>(std::round(60.0f * scale)));
+  int badge_h = std::max(8, static_cast<int>(std::round(14.0f * scale)));
+  int badge_x = getWidth() - badge_w - std::max(3, static_cast<int>(std::round(6.0f * scale)));
+  int badge_y = std::max(2, static_cast<int>(std::round(5.0f * scale)));
+  int badge_gap = std::max(1, static_cast<int>(std::round(3.0f * scale)));
 
   bool show_choir = (harmony_mix_ >= 0.01f && choir_voices_ > 0u);
   if (show_choir) {
@@ -187,6 +303,54 @@ void NovaFxConsole::PitchTelemetryWell::paint(Graphics& g) {
     g.drawRoundedRectangle(vr, 4.0f, 0.8f);
     g.setColour(fg_col);
     g.drawText(vstr, badge_x, badge_y, badge_w, badge_h, Justification::centred, false);
+  }
+
+  // --- 4. Clickable 12-Note Mini Piano Strip (bottom of well; toggle borrowed notes on the fly) ---
+  static const char* kNoteLabels[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+  static const bool kIsSharp[12] = { false, true, false, true, false, false, true, false, true, false, true, false };
+  int eff_mask = (note_mask_ > 0) ? note_mask_ : nova_key::scaleBitmask(key_root_, key_scale_);
+  if (eff_mask == 0)
+    eff_mask = 0x0FFF;
+  int active_pc = voiced ? (((static_cast<int>(std::lround(disp_midi)) % 12) + 12) % 12) : -1;
+
+  float strip_h = std::clamp(h * 0.20f, 9.0f, std::max(18.0f, 20.0f * scale));
+  float strip_y = h - strip_h - std::max(1.5f, 2.5f * scale);
+  float pad_x = std::max(2.0f, 4.0f * scale);
+  float cell_w = (w - 2.0f * pad_x) / 12.0f;
+  float pill_gap = std::max(0.75f, 1.5f * scale);
+
+  g.setFont(NovaType::paramLabel(std::clamp(7.8f * scale, 5.5f, 16.0f)));
+  for (int pc = 0; pc < 12; ++pc) {
+    bool on = (eff_mask & (1 << pc)) != 0;
+    bool sung = (pc == active_pc);
+    Rectangle<float> pr(pad_x + static_cast<float>(pc) * cell_w + pill_gap * 0.5f,
+                        strip_y,
+                        std::max(4.0f, cell_w - pill_gap),
+                        strip_h);
+    Colour fill_col;
+    Colour border_col;
+    Colour text_col;
+    if (sung && on) {
+      fill_col = Colour(0x6630d158);
+      border_col = Colour(0xff30d158);
+      text_col = Colour(0xffffffff);
+    }
+    else if (on) {
+      fill_col = (note_mask_ > 0) ? Colour(0x2810f5b5) : Colour(0x2200e5ff);
+      border_col = (note_mask_ > 0) ? Colour(0x6610f5b5) : Colour(0x5500e5ff);
+      text_col = Colour(0xffd8f4ff);
+    }
+    else {
+      fill_col = kIsSharp[pc] ? Colour(0x440b0d10) : Colour(0x2814171d);
+      border_col = Colour(0x22ffffff);
+      text_col = Colour(0xff4a5058);
+    }
+    g.setColour(fill_col);
+    g.fillRoundedRectangle(pr, 2.5f);
+    g.setColour(border_col);
+    g.drawRoundedRectangle(pr, 2.5f, 0.7f);
+    g.setColour(text_col);
+    g.drawFittedText(kNoteLabels[pc], pr.toNearestInt(), Justification::centred, 1, 0.55f);
   }
 }
 
@@ -217,47 +381,77 @@ void NovaFxConsole::VocalDynamicsOverlay::paint(Graphics& g) {
   if (w <= 8.0f || h <= 8.0f)
     return;
 
-  Font f = NovaType::paramLabel(8.5f);
+  float scale = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  Font f = NovaType::paramLabel(8.2f * scale);
   g.setFont(f);
 
-  // 240 Hz Mud attenuation bar (~32% across log frequency axis)
+  String legend_str = (w < 240.0f) ? "MUD | DE-ESS" : "MUD 240 | DE-ESS 6.5K";
+  int max_legend_w = std::max(36, static_cast<int>(std::round(w * 0.44f)));
+  int legend_w = std::min(max_legend_w, static_cast<int>(std::ceil(f.getStringWidthFloat(legend_str))) + 4);
+  int legend_h = std::max(8, static_cast<int>(std::round(12.0f * scale)));
+  int pad_x = std::max(3, static_cast<int>(std::round(5.0f * scale)));
+  int pad_y = std::max(3, static_cast<int>(std::round(5.0f * scale)));
+  g.setColour(Colour(0x998e939b));
+  g.drawFittedText(legend_str,
+                   getWidth() - legend_w - pad_x,
+                   pad_y,
+                   legend_w, legend_h, Justification::centredRight, 1, 0.72f);
+
+  float mud_top = std::max(16.0f, 32.0f * scale);
+  float ds_top = std::max(12.0f, 22.0f * scale);
+  float bottom_clear = std::max(11.0f, 22.0f * scale);
+  float mud_max_h = std::max(8.0f, h - mud_top - bottom_clear);
+  float ds_max_h = std::max(8.0f, h - ds_top - bottom_clear);
+  int val_w = std::max(18, static_cast<int>(std::round(36.0f * scale)));
+  int val_h = std::max(7, static_cast<int>(std::round(11.0f * scale)));
+
+  // 240 Hz Mud attenuation bar (~31% across log frequency axis)
   float mud_x = w * 0.31f;
   float mud_norm = std::clamp(mud_gr_db_ / 6.0f, 0.0f, 1.0f);
   if (mud_norm > 0.01f) {
-    float bh = mud_norm * (h * 0.55f);
+    float bh = mud_norm * mud_max_h;
+    float bw = 12.0f * scale;
+    float cw = 3.5f * scale;
     g.setColour(Colour(0x44ffb340));
-    g.fillRoundedRectangle(mud_x - 7.0f, 4.0f, 14.0f, bh, 3.0f);
+    g.fillRoundedRectangle(mud_x - bw * 0.5f, mud_top, bw, bh, 3.0f);
     g.setColour(Colour(0xffffb340));
-    g.fillRoundedRectangle(mud_x - 2.0f, 4.0f, 4.0f, bh, 2.0f);
-    g.drawText("-" + String(mud_gr_db_, 1), static_cast<int>(mud_x - 18.0f), static_cast<int>(bh + 5.0f), 36, 11,
-               Justification::centred, false);
+    g.fillRoundedRectangle(mud_x - cw * 0.5f, mud_top, cw, bh, 2.0f);
+    g.drawText("-" + String(mud_gr_db_, 1),
+               static_cast<int>(mud_x - val_w * 0.5f),
+               static_cast<int>(mud_top + bh + 2.0f),
+               val_w, val_h, Justification::centred, false);
   }
 
   // 6.5 kHz De-Ess attenuation bar (~79% across log frequency axis)
   float ds_x = w * 0.79f;
   float ds_norm = std::clamp(deess_gr_db_ / 8.0f, 0.0f, 1.0f);
   if (ds_norm > 0.01f) {
-    float bh = ds_norm * (h * 0.58f);
+    float bh = ds_norm * ds_max_h;
+    float bw = 12.0f * scale;
+    float cw = 3.5f * scale;
     g.setColour(Colour(0x44ff453a));
-    g.fillRoundedRectangle(ds_x - 7.0f, 4.0f, 14.0f, bh, 3.0f);
+    g.fillRoundedRectangle(ds_x - bw * 0.5f, ds_top, bw, bh, 3.0f);
     g.setColour(Colour(0xffff453a));
-    g.fillRoundedRectangle(ds_x - 2.0f, 4.0f, 4.0f, bh, 2.0f);
-    g.drawText("-" + String(deess_gr_db_, 1), static_cast<int>(ds_x - 18.0f), static_cast<int>(bh + 5.0f), 36, 11,
-               Justification::centred, false);
+    g.fillRoundedRectangle(ds_x - cw * 0.5f, ds_top, cw, bh, 2.0f);
+    g.drawText("-" + String(deess_gr_db_, 1),
+               static_cast<int>(ds_x - val_w * 0.5f),
+               static_cast<int>(ds_top + bh + 2.0f),
+               val_w, val_h, Justification::centred, false);
   }
 
-  // Top-left live Soft Noise Expander GR pill (cleanly clear of top-right MUD/DE-ESS label & bottom EQ ticks)
+  // Live Soft Noise Expander GR pill parked below EqualizerResponse top-left readout_badge_ (zero overlap!)
   if (exp_gr_db_ >= 0.1f) {
-    Rectangle<float> er(6.0f, 5.0f, 64.0f, 14.0f);
-    g.setColour(Colour(0x2830d158));
+    float exp_y = std::max(32.0f, 34.0f * scale);
+    float exp_w = std::max(54.0f, 62.0f * scale);
+    float exp_h = std::max(13.0f, 15.0f * scale);
+    Rectangle<float> er(6.0f * scale, exp_y, exp_w, exp_h);
+    g.setColour(Colour(0x3030d158));
     g.fillRoundedRectangle(er, 3.5f);
+    g.setColour(Colour(0x6630d158));
+    g.drawRoundedRectangle(er, 3.5f, 0.8f);
     g.setColour(Colour(0xff30d158));
     g.drawText("EXP -" + String(exp_gr_db_, 1), er.toNearestInt(), Justification::centred, false);
   }
-
-  // Keep dynamic band labels cleanly in the top-right, away from bottom EQ frequency ticks (50..15k).
-  g.setColour(Colour(0x998e939b));
-  g.drawText("MUD 240  |  DE-ESS 6.5K", getWidth() - 138, 6, 132, 12, Justification::centredRight, false);
 }
 
 // ============================================================================
@@ -270,13 +464,17 @@ NovaFxConsole::SpaceTelemetryWell::SpaceTelemetryWell()
 }
 
 bool NovaFxConsole::SpaceTelemetryWell::updateFromTelemetry(float shimmer, float granular, float duck_gr_db,
-                                                            uint32_t stutter_step, float tape, float air) {
+                                                            uint32_t stutter_step, float tape, float air,
+                                                            int morph_source, float morph_amount) {
+  int msrc = std::clamp(morph_source, 0, 3);
   bool changed = (std::abs(shimmer - shimmer_) >= 0.01f) ||
                  (std::abs(granular - granular_) >= 0.01f) ||
                  (std::abs(duck_gr_db - duck_gr_db_) >= 0.08f) ||
                  (stutter_step != stutter_step_) ||
                  (std::abs(tape - tape_) >= 0.01f) ||
-                 (std::abs(air - air_) >= 0.01f);
+                 (std::abs(air - air_) >= 0.01f) ||
+                 (msrc != morph_source_) ||
+                 (std::abs(morph_amount - morph_amount_) >= 0.01f);
   if (!changed)
     return false;
   shimmer_ = shimmer;
@@ -285,6 +483,8 @@ bool NovaFxConsole::SpaceTelemetryWell::updateFromTelemetry(float shimmer, float
   stutter_step_ = stutter_step;
   tape_ = tape;
   air_ = air;
+  morph_source_ = msrc;
+  morph_amount_ = morph_amount;
   redrawImage(true);
   return true;
 }
@@ -295,15 +495,24 @@ void NovaFxConsole::SpaceTelemetryWell::paint(Graphics& g) {
   if (w <= 8.0f || h <= 8.0f)
     return;
 
+  float scale = std::clamp(w / 280.0f, 0.52f, 3.0f);
   float cx = w * 0.44f;
   float cy = h * 0.50f;
   float duck_scale = 1.0f - 0.35f * std::clamp(duck_gr_db_ / 7.0f, 0.0f, 1.0f);
 
-  // Concentric stereo halo rings (Granular violet + Shimmer cyan + Air outer sheen)
+  // Concentric stereo halo rings (Spectral Morph emerald/violet + Granular violet + Shimmer cyan + Air core)
   float base_r = std::min(w, h) * 0.24f;
   g.setColour(Colour(0x18ffffff));
   g.drawEllipse(cx - base_r, cy - base_r, base_r * 2.0f, base_r * 2.0f, 1.0f);
 
+  bool morph_active = (morph_source_ > 0 && morph_amount_ > 0.01f);
+  if (morph_active) {
+    float rx = base_r * (1.35f + 0.90f * morph_amount_);
+    float ry = base_r * (1.05f + 0.55f * morph_amount_);
+    Colour mc = (morph_source_ == 3) ? Colour(0xffc084fc) : Colour(0xff10f5b5);
+    g.setColour(mc.withAlpha(0.18f + 0.46f * morph_amount_));
+    g.drawEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f, 1.8f);
+  }
   if (granular_ > 0.01f) {
     float rx = base_r * (1.05f + 0.75f * granular_) * duck_scale;
     float ry = base_r * (0.85f + 0.40f * granular_) * duck_scale;
@@ -317,35 +526,66 @@ void NovaFxConsole::SpaceTelemetryWell::paint(Graphics& g) {
     g.drawEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f, 2.0f);
   }
   if (air_ > 0.01f || tape_ > 0.01f) {
+    float cr = 5.0f * scale;
     g.setColour(Colour(0xffffb340).withAlpha(0.18f + 0.35f * std::max(air_, tape_)));
-    g.fillEllipse(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f);
+    g.fillEllipse(cx - cr, cy - cr, cr * 2.0f, cr * 2.0f);
   }
 
   // Right-side FX DUCK dynamic tail reduction meter
-  float mx = w - 26.0f;
-  float my = 16.0f;
-  float mh = h - 30.0f;
+  float bar_w = std::max(4.0f, 8.0f * scale);
+  float mx = w - std::max(13.0f, 26.0f * scale);
+  float my = std::max(9.0f, 18.0f * scale);
+  float mh = std::max(10.0f, h - my - std::max(9.0f, 17.0f * scale));
   g.setColour(Colour(0x1fffffff));
-  g.fillRoundedRectangle(mx, my, 8.0f, mh, 3.0f);
+  g.fillRoundedRectangle(mx, my, bar_w, mh, 3.0f);
   float duck_norm = std::clamp(duck_gr_db_ / 7.0f, 0.0f, 1.0f);
   if (duck_norm > 0.01f) {
     float dh = duck_norm * mh;
     g.setColour(Colour(0xff30d158));
-    g.fillRoundedRectangle(mx, my, 8.0f, dh, 3.0f);
+    g.fillRoundedRectangle(mx, my, bar_w, dh, 3.0f);
   }
 
-  g.setFont(NovaType::paramLabel(9.0f));
+  g.setFont(NovaType::paramLabel(8.8f * scale));
   g.setColour(Colour(0xff8e939b));
-  g.drawText("DUCK", static_cast<int>(mx - 14.0f), getHeight() - 14, 36, 12, Justification::centred, false);
+  int duck_lbl_w = std::max(18, static_cast<int>(std::round(36.0f * scale)));
+  int duck_lbl_h = std::max(8, static_cast<int>(std::round(13.0f * scale)));
+  g.drawText("DUCK", static_cast<int>(mx + bar_w * 0.5f - duck_lbl_w * 0.5f),
+             getHeight() - duck_lbl_h - 1, duck_lbl_w, duck_lbl_h, Justification::centred, false);
 
   static const char* kStutNames[8] = { "CLEAN HALO", "WARP 1/16", "ROLL 1/32", "TRIPLET ROLL", "REVERSE", "TAPE STOP", "BEAT FLIP", "WARP 1/8" };
   int sidx = std::clamp(static_cast<int>(stutter_step_ & 0x0Fu), 0, 7);
   g.setColour(sidx == 6 ? Colour(0xff30d158) : (sidx > 0 ? Colour(0xffffb340) : Colour(0xff8e939b)));
-  g.drawText(kStutNames[sidx], 8, 6, 120, 14, Justification::centredLeft, false);
+  g.drawText(kStutNames[sidx],
+             static_cast<int>(std::round(8.0f * scale)),
+             static_cast<int>(std::round(5.0f * scale)),
+             static_cast<int>(std::round(130.0f * scale)),
+             std::max(8, static_cast<int>(std::round(14.0f * scale))),
+             Justification::centredLeft, false);
+
+  if (morph_active) {
+    static const char* kMorphTag[4] = { "", "MORPH SC", "MORPH SMP", "MORPH FRZ" };
+    int pct = static_cast<int>(std::lround(morph_amount_ * 100.0f));
+    String mstr = String(kMorphTag[morph_source_]) + " " + String(pct) + "%";
+    Colour mc = (morph_source_ == 3) ? Colour(0xffc084fc) : Colour(0xff10f5b5);
+    float mw = std::max(44.0f, 84.0f * scale);
+    float mh_pill = std::max(9.0f, 15.0f * scale);
+    Rectangle<float> mr(8.0f * scale, h - mh_pill - 4.0f * scale, mw, mh_pill);
+    g.setColour(mc.withAlpha(0.18f));
+    g.fillRoundedRectangle(mr, 3.5f);
+    g.setColour(mc.withAlpha(0.55f));
+    g.drawRoundedRectangle(mr, 3.5f, 0.8f);
+    g.setColour(mc);
+    g.drawText(mstr, mr.toNearestInt(), Justification::centred, false);
+  }
 
   if (duck_gr_db_ >= 0.15f) {
     g.setColour(Colour(0xff30d158));
-    g.drawText("-" + String(duck_gr_db_, 1) + " dB", getWidth() - 68, 4, 60, 12, Justification::centredRight, false);
+    int gr_w = std::max(32, static_cast<int>(std::round(64.0f * scale)));
+    g.drawText("-" + String(duck_gr_db_, 1) + " dB",
+               getWidth() - gr_w - static_cast<int>(std::round(6.0f * scale)),
+               static_cast<int>(std::round(4.0f * scale)),
+               gr_w, std::max(8, static_cast<int>(std::round(13.0f * scale))),
+               Justification::centredRight, false);
   }
 }
 
@@ -361,28 +601,32 @@ NovaFxConsole::FlipPadWell::FlipPadWell()
 
 Rectangle<float> NovaFxConsole::FlipPadWell::getBarsPillBounds() const {
   float w = static_cast<float>(getWidth());
-  return Rectangle<float>(w - 102.0f, 3.0f, 38.0f, 16.0f);
+  float s = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  return Rectangle<float>(w - 102.0f * s, 3.0f * s, 38.0f * s, 16.0f * s);
 }
 
 Rectangle<float> NovaFxConsole::FlipPadWell::getAllPillBounds() const {
   float w = static_cast<float>(getWidth());
-  return Rectangle<float>(w - 61.0f, 3.0f, 28.0f, 16.0f);
+  float s = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  return Rectangle<float>(w - 61.0f * s, 3.0f * s, 28.0f * s, 16.0f * s);
 }
 
 Rectangle<float> NovaFxConsole::FlipPadWell::getClrPillBounds() const {
   float w = static_cast<float>(getWidth());
-  return Rectangle<float>(w - 30.0f, 3.0f, 25.0f, 16.0f);
+  float s = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  return Rectangle<float>(w - 30.0f * s, 3.0f * s, 25.0f * s, 16.0f * s);
 }
 
 Rectangle<float> NovaFxConsole::FlipPadWell::getPadBounds(int idx) const {
   float w = static_cast<float>(getWidth());
   float h = static_cast<float>(getHeight());
-  float pad_x = 5.0f;
-  float top_y = 22.0f;
-  float bot_pad = 5.0f;
-  float gap = 3.0f;
-  float grid_w = std::max(40.0f, w - 2.0f * pad_x);
-  float grid_h = std::max(28.0f, h - top_y - bot_pad);
+  float s = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  float pad_x = 5.0f * s;
+  float top_y = 22.0f * s;
+  float bot_pad = 5.0f * s;
+  float gap = 3.0f * s;
+  float grid_w = std::max(24.0f, w - 2.0f * pad_x);
+  float grid_h = std::max(16.0f, h - top_y - bot_pad);
   float cell_w = (grid_w - 7.0f * gap) / 8.0f;
   float cell_h = (grid_h - gap) / 2.0f;
   int col = idx & 7;
@@ -417,11 +661,14 @@ void NovaFxConsole::FlipPadWell::paint(Graphics& g) {
     return;
 
   // Top strip: BEAT FLIP status + Loop Window (1B/2B/4B) + ALL / CLR pills
-  g.setFont(NovaType::paramLabel(9.0f));
+  float s = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  g.setFont(NovaType::paramLabel(9.0f * s));
   g.setColour(Colour(0xff30d158));
   String slice_str = (active_slice_ < 16) ? String(active_slice_ + 1) : String("--");
   String hdr = "FLIP S" + String(play_step_ + 1) + "->" + slice_str;
-  g.drawText(hdr, 6, 3, static_cast<int>(w - 102.0f), 15, Justification::centredLeft, false);
+  g.drawText(hdr, static_cast<int>(std::round(6.0f * s)), static_cast<int>(std::round(3.0f * s)),
+             std::max(16, static_cast<int>(w - 108.0f * s)), std::max(8, static_cast<int>(std::round(15.0f * s))),
+             Justification::centredLeft, false);
 
   static const char* kBarLabels[3] = { "1B", "2B", "4B" };
   auto drawMiniPill = [&](Rectangle<float> r, const char* txt, Colour bg, Colour fg) {
@@ -430,7 +677,7 @@ void NovaFxConsole::FlipPadWell::paint(Graphics& g) {
     g.setColour(fg);
     g.drawText(txt, r.toNearestInt(), Justification::centred, false);
   };
-  // Bars dropdown Select pill (with crisp chevron — zero click-to-cycle!)
+  // Bars dropdown Select pill (with crisp chevron -- zero click-to-cycle!)
   {
     Rectangle<float> br = getBarsPillBounds();
     g.setColour(Colour(0xff1e2a38));
@@ -453,7 +700,7 @@ void NovaFxConsole::FlipPadWell::paint(Graphics& g) {
   drawMiniPill(getClrPillBounds(), "CLR", Colour(0xff1a2029), Colour(0xff8e939b));
 
   // 16 backlit Beat Flip step pads (8 cols x 2 rows)
-  Font num_font = NovaType::paramLabel(10.0f);
+  Font num_font = NovaType::paramLabel(10.0f * s);
   g.setFont(num_font);
   for (int i = 0; i < 16; ++i) {
     Rectangle<float> r = getPadBounds(i);
@@ -546,9 +793,10 @@ void NovaFxConsole::PumpScopeRenderer::syncVertices() {
   if (w <= 4.0f || h <= 4.0f)
     return;
 
-  float top_pad = 20.0f;
-  float bot_pad = 16.0f;
-  float usable_h = std::max(12.0f, h - top_pad - bot_pad);
+  float scale = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  float top_pad = 20.0f * scale;
+  float bot_pad = 18.0f * scale;
+  float usable_h = std::max(8.0f, h - top_pad - bot_pad);
 
   for (int i = 0; i < kScopePoints; ++i) {
     int idx = (write_head_ + i) % kScopePoints;
@@ -597,32 +845,83 @@ void NovaFxConsole::BusTelemetryOverlay::paint(Graphics& g) {
   if (w <= 8.0f || h <= 8.0f)
     return;
 
+  float scale = std::clamp(w / 280.0f, 0.52f, 3.0f);
+  int top_line_y = static_cast<int>(std::round(20.0f * scale));
+
   // 0 dB unity reference hairline
   g.setColour(Colour(0x24ffffff));
-  g.drawHorizontalLine(20, 4.0f, w - 4.0f);
+  g.drawHorizontalLine(top_line_y, 4.0f, w - 4.0f);
 
   static const char* kSrcLabels[3] = { "SRC: PPQ", "SRC: SHM", "SRC: AUX 1/2" };
   int sidx = std::clamp(static_cast<int>(sc_source_mode_), 0, 2);
-  g.setFont(NovaType::paramLabel(9.0f));
-  g.setColour(sidx > 0 ? Colour(0xff30d158) : Colour(0xff00e5ff));
-  g.drawText(bypassed_ ? "DRY BYPASS" : kSrcLabels[sidx], 8, 5, 88, 12, Justification::centredLeft, false);
+  g.setFont(NovaType::paramLabel(8.8f * scale));
+  g.setColour(bypassed_ ? Colour(0xffffb340) : (sidx > 0 ? Colour(0xff30d158) : Colour(0xff00e5ff)));
+  int hdr_h = std::max(8, static_cast<int>(std::round(13.0f * scale)));
+  int hdr_y = std::max(2, static_cast<int>(std::round(4.0f * scale)));
+  g.drawText(bypassed_ ? "DRY BYPASS" : kSrcLabels[sidx],
+             static_cast<int>(std::round(8.0f * scale)), hdr_y,
+             static_cast<int>(std::round(96.0f * scale)), hdr_h, Justification::centredLeft, false);
 
-  float total_duck = std::max({ std::abs(pump_db_), sc_low_db_, vox_pkt_db_ });
+  float pump_mag = std::abs(pump_db_);
+  float total_duck = bypassed_ ? 0.0f : std::max({ pump_mag, sc_low_db_, vox_pkt_db_ });
   String gr_txt = (total_duck >= 0.1f) ? ("-" + String(total_duck, 1) + " dB") : String("0.0 dB");
   g.setColour(total_duck >= 0.1f ? Colour(0xff00e5ff) : Colour(0xff8e939b));
-  g.drawText(gr_txt, getWidth() - 68, 5, 60, 12, Justification::centredRight, false);
+  int gr_w = std::max(32, static_cast<int>(std::round(64.0f * scale)));
+  g.drawText(gr_txt, getWidth() - gr_w - static_cast<int>(std::round(8.0f * scale)), hdr_y, gr_w, hdr_h,
+             Justification::centredRight, false);
 
-  // Bottom IN / OUT / CLIP status strip
+  // Compact active per-source GR chips below 0 dB hairline (shown only when > 0.2 dB, zero idle clutter)
+  if (!bypassed_) {
+    float chip_x = 8.0f * scale;
+    float chip_y = static_cast<float>(top_line_y) + 4.0f * scale;
+    float chip_h = std::max(8.0f, 14.0f * scale);
+    float chip_gap = 4.0f * scale;
+    g.setFont(NovaType::paramLabel(7.8f * scale));
+    auto drawChip = [&](const char* prefix, float db_val, Colour col) {
+      if (db_val < 0.2f)
+        return;
+      String txt = String(prefix) + " -" + String(db_val, 1);
+      float cw = std::max(28.0f, 52.0f * scale);
+      if (chip_x + cw > w - 6.0f * scale)
+        return;
+      Rectangle<float> r(chip_x, chip_y, cw, chip_h);
+      g.setColour(col.withAlpha(0.18f));
+      g.fillRoundedRectangle(r, 3.0f);
+      g.setColour(col.withAlpha(0.55f));
+      g.drawRoundedRectangle(r, 3.0f, 0.7f);
+      g.setColour(col);
+      g.drawText(txt, r.toNearestInt(), Justification::centred, false);
+      chip_x += cw + chip_gap;
+    };
+    drawChip("PMP", pump_mag, Colour(0xff00e5ff));
+    drawChip("LOW", sc_low_db_, Colour(0xff30d158));
+    drawChip("PKT", vox_pkt_db_, Colour(0xffc084fc));
+  }
+
+  // Bottom IN / OUT / CLIP status strip with red peak alert when out_peak_db_ >= -0.1 dB
   auto fmtDb = [](float db) -> String {
     return (db <= -72.0f) ? String("-inf") : (String(db, 1) + "dB");
   };
+  g.setFont(NovaType::paramLabel(8.6f * scale));
+  int bot_h = std::max(8, static_cast<int>(std::round(13.0f * scale)));
+  int bot_y = getHeight() - bot_h - static_cast<int>(std::round(3.0f * scale));
+  int pad_x = std::max(3, static_cast<int>(std::round(8.0f * scale)));
+  int in_w = std::max(36, static_cast<int>(std::round(78.0f * scale)));
+  int out_w = std::max(40, static_cast<int>(std::round(88.0f * scale)));
+
   g.setColour(Colour(0xff8e939b));
-  g.drawText("IN " + fmtDb(in_peak_db_) + "  |  OUT " + fmtDb(out_peak_db_),
-             8, getHeight() - 15, getWidth() - 64, 12, Justification::centredLeft, false);
+  g.drawText("IN " + fmtDb(in_peak_db_), pad_x, bot_y, in_w, bot_h, Justification::centredLeft, false);
+
+  bool out_clip = (out_peak_db_ >= -0.1f);
+  bool out_hot = (out_peak_db_ >= -3.0f);
+  g.setColour(out_clip ? Colour(0xffff453a) : (out_hot ? Colour(0xffffb340) : Colour(0xffcfd5df)));
+  g.drawText("OUT " + fmtDb(out_peak_db_), pad_x + in_w, bot_y, out_w, bot_h, Justification::centredLeft, false);
 
   if (clip_gr_db_ >= 0.08f) {
-    g.setColour(Colour(0xffffb340));
-    g.drawText("CLIP -" + String(clip_gr_db_, 1), getWidth() - 64, getHeight() - 15, 56, 12,
+    int clip_w = std::max(52, static_cast<int>(std::round(64.0f * scale)));
+    g.setColour(clip_gr_db_ >= 1.5f ? Colour(0xffff453a) : Colour(0xffffb340));
+    g.drawText("CLIP -" + String(clip_gr_db_, 1),
+               getWidth() - clip_w - pad_x, bot_y, clip_w, bot_h,
                Justification::centredRight, false);
   }
 }
@@ -664,14 +963,41 @@ NovaFxConsole::NovaFxConsole(const vital::output_map& mono_modulations)
   pitch_well_ = std::make_unique<PitchTelemetryWell>();
   addAndMakeVisible(pitch_well_.get());
   addOpenGlComponent(pitch_well_.get());
+  pitch_well_->setToggleNoteCallback([this](int pc) {
+    if (pc < 0 || pc >= 12)
+      return;
+    int cur = pitch_note_mask_;
+    if (cur <= 0) {
+      cur = nova_key::scaleBitmask(key_root_, key_scale_);
+      if (cur == 0)
+        cur = 0x0FFF;
+    }
+    int next = cur ^ (1 << pc);
+    if (next == 0)
+      return; // always keep at least 1 pitch class enabled
+    pitch_note_mask_ = next & 0x0FFF;
+    if (parent_gui_ && parent_gui_->getSynth()) {
+      SynthBase* s = parent_gui_->getSynth();
+      s->beginChangeGesture("nova_pitch_note_mask");
+      s->valueChangedInternal("nova_pitch_note_mask", static_cast<vital::mono_float>(pitch_note_mask_));
+      s->endChangeGesture("nova_pitch_note_mask");
+    }
+  });
 
   harmony_select_btn_ = makeSegBtn("HARM: 3RD", true);
   vocoder_select_btn_ = makeSegBtn("VOC: CHORD", true);
 
   pitch_snap_ = makeRotary("nova_pitch_snap");
   pitch_speed_ = makeRotary("nova_pitch_speed");
+  pitch_smooth_ = makeRotary("nova_pitch_smooth");
+  pitch_humanize_ = makeRotary("nova_pitch_humanize");
   formant_shift_ = makeRotary("nova_formant_shift", true);
   pitch_mix_ = makeRotary("nova_pitch_mix");
+  for (SynthSlider* k : { pitch_snap_.get(), pitch_speed_.get(), pitch_smooth_.get(),
+                          pitch_humanize_.get(), pitch_mix_.get() }) {
+    if (k)
+      k->setKnobSizeScale(1.06f);
+  }
   vocal_double_ = makeRotary("nova_vocal_double");
   harmony_mix_ = makeRotary("nova_harmony_mix");
   vocoder_mix_ = makeRotary("nova_vocoder_mix");
@@ -824,6 +1150,7 @@ NovaFxConsole::NovaFxConsole(const vital::output_map& mono_modulations)
   vocal_pocket_db_ = makeRotary("nova_vocal_pocket_db");
   sub_mono_hz_ = makeRotary("nova_sub_mono_hz");
   pocket_hpf_hz_ = makeRotary("nova_pocket_hpf_hz");
+  pump_shape_ = makeRotary("nova_pump_shape");
   soft_clip_ = makeRotary("nova_soft_clip");
   output_trim_db_ = makeRotary("nova_output_trim_db", true);
 
@@ -849,24 +1176,49 @@ void NovaFxConsole::setAudioMemory(const vital::StereoMemory* memory) {
 }
 
 Rectangle<int> NovaFxConsole::getCardBounds(int card_index) const {
-  int pad = std::max(6, static_cast<int>(std::round(10.0f * size_ratio_)));
-  int gap = std::max(6, static_cast<int>(std::round(10.0f * size_ratio_)));
-  int avail_w = std::max(200, getWidth() - 2 * pad - 3 * gap);
+  int pad = std::max(3, static_cast<int>(std::round(10.0f * size_ratio_)));
+  int gap = std::max(3, static_cast<int>(std::round(10.0f * size_ratio_)));
+  int avail_w = std::max(4, getWidth() - 2 * pad - 3 * gap);
   int card_w = avail_w / 4;
   int x = pad + card_index * (card_w + gap);
   if (card_index == 3)
-    card_w = std::max(48, getWidth() - pad - x);
-  return Rectangle<int>(x, pad, card_w, std::max(120, getHeight() - 2 * pad));
+    card_w = std::max(1, getWidth() - pad - x);
+  return Rectangle<int>(x, pad, card_w, std::max(1, getHeight() - 2 * pad));
 }
 
 Rectangle<int> NovaFxConsole::getWellBounds(const Rectangle<int>& card) const {
-  int inner = std::max(8, static_cast<int>(std::round(10.0f * size_ratio_)));
-  int header_h = std::max(24, static_cast<int>(std::round(32.0f * size_ratio_)));
-  int well_h = std::clamp(static_cast<int>(std::round(card.getHeight() * 0.24f)),
-                          static_cast<int>(std::round(84.0f * size_ratio_)),
-                          static_cast<int>(std::round(114.0f * size_ratio_)));
+  int inner = std::max(4, static_cast<int>(std::round(10.0f * size_ratio_)));
+  int header_h = std::max(14, static_cast<int>(std::round(32.0f * size_ratio_)));
+  int well_h = std::clamp(static_cast<int>(std::round(card.getHeight() * 0.25f)),
+                          std::max(16, static_cast<int>(std::round(92.0f * size_ratio_))),
+                          std::max(16, static_cast<int>(std::round(162.0f * size_ratio_))));
   return Rectangle<int>(card.getX() + inner, card.getY() + header_h,
-                        std::max(32, card.getWidth() - 2 * inner), well_h);
+                        std::max(8, card.getWidth() - 2 * inner), well_h);
+}
+
+bool NovaFxConsole::computeCard1Active() const {
+  return (pitch_snap_ && pitch_snap_->getValue() > 0.01) ||
+         (pitch_smooth_ && pitch_smooth_->getValue() > 0.01) ||
+         (formant_shift_ && std::abs(formant_shift_->getValue()) > 0.05) ||
+         (vocal_double_ && vocal_double_->getValue() > 0.01) ||
+         (harmony_mix_ && harmony_mix_->getValue() > 0.01) ||
+         (vocoder_mix_ && vocoder_mix_->getValue() > 0.01);
+}
+
+bool NovaFxConsole::computeCard2Active() const {
+  return (eq_on_ && eq_on_->getToggleState()) ||
+         (dyn_expander_ && dyn_expander_->getValue() > -79.5) ||
+         (dyn_mud_ && dyn_mud_->getValue() > 0.05) ||
+         (dyn_deess_ && dyn_deess_->getValue() > 0.05);
+}
+
+bool NovaFxConsole::computeCard3Active() const {
+  return (shimmer_mix_ && shimmer_mix_->getValue() > 0.01) ||
+         (granular_mix_ && granular_mix_->getValue() > 0.01) ||
+         (morph_source_ > 0 && morph_amount_ && morph_amount_->getValue() > 0.01) ||
+         (stutter_mode_ > 0) ||
+         (tape_warmth_ && tape_warmth_->getValue() > 0.01) ||
+         (air_exciter_ && air_exciter_->getValue() > 0.01);
 }
 
 void NovaFxConsole::paintBackground(Graphics& g) {
@@ -904,27 +1256,18 @@ void NovaFxConsole::paintBackground(Graphics& g) {
     g.fillRect(cf.getX() + card_rounding * 0.5f, cf.getBottom() - 1.0f,
                std::max(4.0f, cf.getWidth() - card_rounding), 1.0f);
 
-    // Title Case header + active module LED dot
+    // Title Case header + active module LED dot (dims to muted amber across all cards when DRY A/B bypassed)
     int inner = std::max(8, static_cast<int>(std::round(10.0f * size_ratio_)));
     int header_h = std::max(24, static_cast<int>(std::round(32.0f * size_ratio_)));
     bool card_active = true;
-    if (c == 0) {
-      card_active = (pitch_snap_->getValue() > 0.01 || std::abs(formant_shift_->getValue()) > 0.05 ||
-                     vocal_double_->getValue() > 0.01 || harmony_mix_->getValue() > 0.01 ||
-                     vocoder_mix_->getValue() > 0.01);
-    }
-    else if (c == 1) {
-      card_active = eq_on_->getToggleState() || dyn_expander_->getValue() > -79.5 ||
-                    dyn_mud_->getValue() > 0.05 || dyn_deess_->getValue() > 0.05;
-    }
-    else if (c == 2) {
-      card_active = (shimmer_mix_->getValue() > 0.01 || granular_mix_->getValue() > 0.01 ||
-                     (morph_source_ > 0 && morph_amount_->getValue() > 0.01) ||
-                     stutter_mode_ > 0 || tape_warmth_->getValue() > 0.01 || air_exciter_->getValue() > 0.01);
-    }
-    else {
+    if (c == 0)
+      card_active = computeCard1Active();
+    else if (c == 1)
+      card_active = computeCard2Active();
+    else if (c == 2)
+      card_active = computeCard3Active();
+    else
       card_active = !bypassed_;
-    }
 
     int title_x = card.getX() + inner + static_cast<int>(std::round(11.0f * size_ratio_));
     if (c == 1) {
@@ -935,11 +1278,13 @@ void NovaFxConsole::paintBackground(Graphics& g) {
       float dot_r = 3.0f * size_ratio_;
       float dot_x = static_cast<float>(card.getX() + inner);
       float dot_y = static_cast<float>(card.getY()) + header_h * 0.5f - dot_r;
-      g.setColour(card_active ? Colour(0xff00e5ff) : Colour(0xff5c6169));
+      Colour dot_col = bypassed_ ? Colour(0x66ffb340)
+                     : (card_active ? Colour(0xff00e5ff) : Colour(0xff5c6169));
+      g.setColour(dot_col);
       g.fillEllipse(dot_x, dot_y, dot_r * 2.0f, dot_r * 2.0f);
     }
     g.setFont(NovaType::moduleTitle(size_ratio_));
-    g.setColour(title_col);
+    g.setColour(bypassed_ ? title_col.withAlpha(0.58f) : title_col);
     int title_right = card.getRight() - inner;
     if (c == 0 && key_pill_btn_ && key_pill_btn_->getX() > title_x)
       title_right = key_pill_btn_->getX() - 6;
@@ -973,9 +1318,11 @@ void NovaFxConsole::paintBackground(Graphics& g) {
   // Card 1 labels
   drawLabelForComponent(g, "SNAP", pitch_snap_.get());
   drawLabelForComponent(g, "SPEED", pitch_speed_.get());
-  drawLabelForComponent(g, "FORMANT", formant_shift_.get());
+  drawLabelForComponent(g, "SMOOTH", pitch_smooth_.get());
+  drawLabelForComponent(g, "HUMAN", pitch_humanize_.get());
   drawLabelForComponent(g, "MIX", pitch_mix_.get());
-  drawLabelForComponent(g, "VELVET DBL", vocal_double_.get());
+  drawLabelForComponent(g, "FORMANT", formant_shift_.get());
+  drawLabelForComponent(g, "DOUBLE", vocal_double_.get());
   drawLabelForComponent(g, "HARMONY", harmony_mix_.get());
   drawLabelForComponent(g, "VOCODER", vocoder_mix_.get());
 
@@ -1011,10 +1358,11 @@ void NovaFxConsole::paintBackground(Graphics& g) {
   drawLabelForComponent(g, "LOW SC", sc_low_db_.get());
   drawLabelForComponent(g, "VOX PKT", vocal_pocket_db_.get());
   Rectangle<int> sub_lbl_bounds = sub_mono_hz_->getBounds();
-  int sub_pad = std::max(4, static_cast<int>(std::round(6.0f * size_ratio_)));
+  int sub_pad = std::max(2, static_cast<int>(std::round(6.0f * size_ratio_)));
   drawLabel(g, "SUB MONO", Rectangle<int>(sub_lbl_bounds.getX() - sub_pad, sub_lbl_bounds.getY(),
-                                          sub_lbl_bounds.getWidth() + sub_pad, sub_lbl_bounds.getHeight()));
+                                          sub_lbl_bounds.getWidth() + 2 * sub_pad, sub_lbl_bounds.getHeight()));
   drawLabelForComponent(g, "HPF", pocket_hpf_hz_.get());
+  drawLabelForComponent(g, "SHAPE", pump_shape_.get());
   drawLabelForComponent(g, "CLIP", soft_clip_.get());
   drawLabelForComponent(g, "TRIM", output_trim_db_.get());
 
@@ -1026,58 +1374,63 @@ void NovaFxConsole::resized() {
   if (getWidth() <= 0 || getHeight() <= 0)
     return;
 
-  int inner = std::max(8, static_cast<int>(std::round(10.0f * size_ratio_)));
-  int header_h = std::max(24, static_cast<int>(std::round(32.0f * size_ratio_)));
-  int seg_h = std::max(20, static_cast<int>(std::round(23.0f * size_ratio_)));
-  int seg_gap = std::max(2, static_cast<int>(std::round(3.0f * size_ratio_)));
-  int pill_h = std::max(18, static_cast<int>(std::round(21.0f * size_ratio_)));
+  float r = size_ratio_;
+  int inner = std::max(4, static_cast<int>(std::round(10.0f * r)));
+  int header_h = std::max(14, static_cast<int>(std::round(32.0f * r)));
+  int seg_h = std::max(11, static_cast<int>(std::round(23.0f * r)));
+  int seg_gap = std::max(1, static_cast<int>(std::round(3.0f * r)));
+  int pill_h = std::max(10, static_cast<int>(std::round(21.0f * r)));
 
   // --- Card 1: Pitch, Stack & Vocoder ---
   {
     Rectangle<int> card = getCardBounds(0);
     Rectangle<int> well = getWellBounds(card);
-    int pill_w = static_cast<int>(std::round(74.0f * size_ratio_));
+    int pill_w = std::max(24, static_cast<int>(std::round(74.0f * r)));
     key_pill_btn_->setBounds(card.getRight() - inner - pill_w,
                              card.getY() + (header_h - pill_h) / 2, pill_w, pill_h);
     pitch_well_->setBounds(well);
 
-    // Spacious side-by-side Apple Select dropdowns (replaces two cramped 18px 4-button rows).
-    int sel_h = std::max(24, static_cast<int>(std::round(26.0f * size_ratio_)));
-    int sel_y = well.getBottom() + std::max(7, inner / 2);
-    int sel_gap = std::max(6, seg_gap * 2);
-    int half_w = (well.getWidth() - sel_gap) / 2;
+    int sel_h = std::max(12, static_cast<int>(std::round(26.0f * r)));
+    int sel_y = well.getBottom() + std::max(3, inner / 2);
+    int sel_gap = std::max(2, seg_gap * 2);
+    int half_w = std::max(1, (well.getWidth() - sel_gap) / 2);
     harmony_select_btn_->setBounds(well.getX(), sel_y, half_w, sel_h);
     vocoder_select_btn_->setBounds(well.getX() + half_w + sel_gap, sel_y,
-                                   well.getWidth() - half_w - sel_gap, sel_h);
+                                   std::max(1, well.getWidth() - half_w - sel_gap), sel_h);
 
-    int knobs_top = sel_y + sel_h + std::max(8, inner / 2);
-    int knobs_h = std::max(100, card.getBottom() - knobs_top - inner / 2);
+    int knobs_top = sel_y + sel_h + std::max(3, inner / 2);
+    int knobs_h = std::max(2, card.getBottom() - knobs_top - inner / 2);
     int row_h = knobs_h / 2;
-    int cell_h = std::min(row_h, static_cast<int>(std::round(96.0f * size_ratio_)));
+    int cell_h = std::min(row_h, std::max(1, static_cast<int>(std::round(96.0f * r))));
     int r1_y = knobs_top + (row_h - cell_h) / 2;
     int r2_y = knobs_top + row_h + (row_h - cell_h) / 2;
+    for (SynthSlider* k : { pitch_snap_.get(), pitch_speed_.get(), pitch_smooth_.get(),
+                            pitch_humanize_.get(), pitch_mix_.get() }) {
+      if (k)
+        k->setKnobSizeScale(0.92f);
+    }
     placeKnobsInArea(Rectangle<int>(card.getX(), r1_y, card.getWidth(), cell_h),
-                     { pitch_snap_.get(), pitch_speed_.get(), formant_shift_.get(), pitch_mix_.get() });
-    placeKnobsInArea(Rectangle<int>(card.getX() + 4, r2_y, card.getWidth() - 8, cell_h),
-                     { vocal_double_.get(), harmony_mix_.get(), vocoder_mix_.get() });
+                     { pitch_snap_.get(), pitch_speed_.get(), pitch_smooth_.get(), pitch_humanize_.get(), pitch_mix_.get() });
+    placeKnobsInArea(Rectangle<int>(card.getX(), r2_y, card.getWidth(), cell_h),
+                     { formant_shift_.get(), vocal_double_.get(), harmony_mix_.get(), vocoder_mix_.get() });
   }
 
   // --- Card 2: Vocal Pocket & EQ ---
   {
     Rectangle<int> card = getCardBounds(1);
     Rectangle<int> well = getWellBounds(card);
-    int pwr_sz = std::max(16, static_cast<int>(std::round(18.0f * size_ratio_)));
-    eq_on_->setBounds(card.getX() + inner - std::max(1, static_cast<int>(std::round(2.0f * size_ratio_))),
+    int pwr_sz = std::max(9, static_cast<int>(std::round(18.0f * r)));
+    eq_on_->setBounds(card.getX() + inner - std::max(1, static_cast<int>(std::round(2.0f * r))),
                       card.getY() + (header_h - pwr_sz) / 2, pwr_sz, pwr_sz);
 
     spectrogram_->setBounds(well);
     eq_response_->setBounds(well);
     dyn_overlay_->setBounds(well);
 
-    int seg_y = well.getBottom() + std::max(6, inner / 2);
-    int mode_btn_w = std::max(22, static_cast<int>(std::round(26.0f * size_ratio_)));
+    int seg_y = well.getBottom() + std::max(3, inner / 2);
+    int mode_btn_w = std::max(12, static_cast<int>(std::round(26.0f * r)));
     int modes_total = 3 * mode_btn_w + 2 * seg_gap;
-    int tab_w = std::max(60, well.getWidth() - modes_total - seg_gap * 2);
+    int tab_w = std::max(24, well.getWidth() - modes_total - seg_gap * 2);
     eq_band_selector_->setBounds(well.getX(), seg_y, tab_w, seg_h);
 
     int mx = well.getRight() - modes_total;
@@ -1085,10 +1438,10 @@ void NovaFxConsole::resized() {
     eq_band_mode_->setBounds(mx + mode_btn_w + seg_gap, seg_y, mode_btn_w, seg_h);
     eq_high_mode_->setBounds(mx + 2 * (mode_btn_w + seg_gap), seg_y, mode_btn_w, seg_h);
 
-    int knobs_top = seg_y + seg_h + std::max(8, inner / 2);
-    int knobs_h = std::max(100, card.getBottom() - knobs_top - inner / 2);
+    int knobs_top = seg_y + seg_h + std::max(3, inner / 2);
+    int knobs_h = std::max(2, card.getBottom() - knobs_top - inner / 2);
     int row_h = knobs_h / 2;
-    int cell_h = std::min(row_h, static_cast<int>(std::round(96.0f * size_ratio_)));
+    int cell_h = std::min(row_h, std::max(1, static_cast<int>(std::round(96.0f * r))));
     int r1_y = knobs_top + (row_h - cell_h) / 2;
     int r2_y = knobs_top + row_h + (row_h - cell_h) / 2;
     placeKnobsInArea(Rectangle<int>(card.getX() + 2, r1_y, card.getWidth() - 4, cell_h),
@@ -1108,27 +1461,26 @@ void NovaFxConsole::resized() {
   {
     Rectangle<int> card = getCardBounds(2);
     Rectangle<int> well = getWellBounds(card);
-    int chain_w = static_cast<int>(std::round(66.0f * size_ratio_));
-    int morph_w = static_cast<int>(std::round(74.0f * size_ratio_));
+    int chain_w = std::max(28, static_cast<int>(std::round(64.0f * r)));
+    int morph_w = std::max(32, static_cast<int>(std::round(82.0f * r)));
     int py = card.getY() + (header_h - pill_h) / 2;
     chain_fx_btn_->setBounds(card.getRight() - inner - chain_w, py, chain_w, pill_h);
     morph_mode_btn_->setBounds(chain_fx_btn_->getX() - seg_gap - morph_w, py, morph_w, pill_h);
     space_well_->setBounds(well);
     flip_pad_well_->setBounds(well);
 
-    // Spacious Stutter Select dropdown + 1-click Beat Flip pill (replaces 7 cramped 42px buttons).
-    int sel_h = std::max(24, static_cast<int>(std::round(26.0f * size_ratio_)));
-    int seg_y = well.getBottom() + std::max(7, inner / 2);
-    int sel_gap = std::max(6, seg_gap * 2);
-    int flip_w = std::clamp(static_cast<int>(std::round(86.0f * size_ratio_)), 72, well.getWidth() / 3 + 12);
-    int stut_w = std::max(80, well.getWidth() - flip_w - sel_gap);
+    int sel_h = std::max(12, static_cast<int>(std::round(26.0f * r)));
+    int seg_y = well.getBottom() + std::max(3, inner / 2);
+    int sel_gap = std::max(2, seg_gap * 2);
+    int flip_w = std::clamp(static_cast<int>(std::round(84.0f * r)), 28, std::max(28, well.getWidth() / 3 + 4));
+    int stut_w = std::max(28, well.getWidth() - flip_w - sel_gap);
     stutter_select_btn_->setBounds(well.getX(), seg_y, stut_w, sel_h);
     flip_toggle_btn_->setBounds(well.getX() + stut_w + sel_gap, seg_y, flip_w, sel_h);
 
-    int knobs_top = seg_y + sel_h + std::max(8, inner / 2);
-    int knobs_h = std::max(100, card.getBottom() - knobs_top - inner / 2);
+    int knobs_top = seg_y + sel_h + std::max(3, inner / 2);
+    int knobs_h = std::max(2, card.getBottom() - knobs_top - inner / 2);
     int row_h = knobs_h / 2;
-    int cell_h = std::min(row_h, static_cast<int>(std::round(96.0f * size_ratio_)));
+    int cell_h = std::min(row_h, std::max(1, static_cast<int>(std::round(96.0f * r))));
     int r1_y = knobs_top + (row_h - cell_h) / 2;
     int r2_y = knobs_top + row_h + (row_h - cell_h) / 2;
     placeKnobsInArea(Rectangle<int>(card.getX(), r1_y, card.getWidth(), cell_h),
@@ -1144,8 +1496,8 @@ void NovaFxConsole::resized() {
   {
     Rectangle<int> card = getCardBounds(3);
     Rectangle<int> well = getWellBounds(card);
-    int role_w = static_cast<int>(std::round(52.0f * size_ratio_));
-    int dry_w = static_cast<int>(std::round(56.0f * size_ratio_));
+    int role_w = std::max(22, static_cast<int>(std::round(52.0f * r)));
+    int dry_w = std::max(26, static_cast<int>(std::round(56.0f * r)));
     int py = card.getY() + (header_h - pill_h) / 2;
     dry_ab_btn_->setBounds(card.getRight() - inner - dry_w, py, dry_w, pill_h);
     bus_role_btn_->setBounds(dry_ab_btn_->getX() - seg_gap - role_w, py, role_w, pill_h);
@@ -1154,21 +1506,20 @@ void NovaFxConsole::resized() {
     pump_scope_->syncVertices();
     bus_overlay_->setBounds(well);
 
-    // Clean full-width Pump Rate Select dropdown (A/B/C snapshots live right below in the fixed dock).
-    int sel_h = std::max(24, static_cast<int>(std::round(26.0f * size_ratio_)));
-    int seg_y = well.getBottom() + std::max(7, inner / 2);
+    int sel_h = std::max(12, static_cast<int>(std::round(26.0f * r)));
+    int seg_y = well.getBottom() + std::max(3, inner / 2);
     pump_rate_select_btn_->setBounds(well.getX(), seg_y, well.getWidth(), sel_h);
 
-    int knobs_top = seg_y + sel_h + std::max(8, inner / 2);
-    int knobs_h = std::max(100, card.getBottom() - knobs_top - inner / 2);
+    int knobs_top = seg_y + sel_h + std::max(3, inner / 2);
+    int knobs_h = std::max(2, card.getBottom() - knobs_top - inner / 2);
     int row_h = knobs_h / 2;
-    int cell_h = std::min(row_h, static_cast<int>(std::round(96.0f * size_ratio_)));
+    int cell_h = std::min(row_h, std::max(1, static_cast<int>(std::round(96.0f * r))));
     int r1_y = knobs_top + (row_h - cell_h) / 2;
     int r2_y = knobs_top + row_h + (row_h - cell_h) / 2;
     placeKnobsInArea(Rectangle<int>(card.getX(), r1_y, card.getWidth(), cell_h),
                      { pump_depth_.get(), sc_low_db_.get(), vocal_pocket_db_.get(), sub_mono_hz_.get() });
-    placeKnobsInArea(Rectangle<int>(card.getX() + 4, r2_y, card.getWidth() - 8, cell_h),
-                     { pocket_hpf_hz_.get(), soft_clip_.get(), output_trim_db_.get() });
+    placeKnobsInArea(Rectangle<int>(card.getX(), r2_y, card.getWidth(), cell_h),
+                     { pocket_hpf_hz_.get(), pump_shape_.get(), soft_clip_.get(), output_trim_db_.get() });
   }
 
   updateHarmonySelect();
@@ -1189,8 +1540,15 @@ void NovaFxConsole::reset() {
       harmony_mode_ = std::clamp(static_cast<int>(std::lround(controls["nova_harmony_mode"]->value())), 0, 3);
     if (controls.count("nova_vocoder_mode"))
       vocoder_mode_ = std::clamp(static_cast<int>(std::lround(controls["nova_vocoder_mode"]->value())), 0, 3);
+    if (controls.count("nova_pitch_note_mask"))
+      pitch_note_mask_ = static_cast<int>(std::lround(controls["nova_pitch_note_mask"]->value())) & 0x0FFF;
+    if (controls.count("nova_stutter_clean"))
+      stutter_clean_ = controls["nova_stutter_clean"]->value() >= 0.5f;
   }
   SynthSection::reset();
+  card1_active_ = computeCard1Active();
+  card2_active_ = computeCard2Active();
+  card3_active_ = computeCard3Active();
   refreshKeyAndSnapshotPills();
   updateHarmonySelect();
   updateVocoderSelect();
@@ -1210,6 +1568,8 @@ void NovaFxConsole::setAllValues(vital::control_map& controls) {
     vocoder_mode_ = std::clamp(static_cast<int>(std::lround(controls["nova_vocoder_mode"]->value())), 0, 3);
   if (controls.count("nova_stutter_mode"))
     stutter_mode_ = std::clamp(static_cast<int>(std::lround(controls["nova_stutter_mode"]->value())), 0, kNumStutterModes - 1);
+  if (controls.count("nova_stutter_clean"))
+    stutter_clean_ = controls["nova_stutter_clean"]->value() >= 0.5f;
   if (controls.count("nova_flip_bars"))
     flip_bars_idx_ = std::clamp(static_cast<int>(std::lround(controls["nova_flip_bars"]->value())), 0, 2);
   if (controls.count("nova_flip_mask"))
@@ -1228,12 +1588,14 @@ void NovaFxConsole::setAllValues(vital::control_map& controls) {
     key_root_ = ((static_cast<int>(std::lround(controls["nova_key_root"]->value())) % 12) + 12) % 12;
   if (controls.count("nova_key_scale"))
     key_scale_ = std::clamp(static_cast<int>(std::lround(controls["nova_key_scale"]->value())), 0, nova_key::kNumScales - 1);
+  if (controls.count("nova_pitch_note_mask"))
+    pitch_note_mask_ = static_cast<int>(std::lround(controls["nova_pitch_note_mask"]->value())) & 0x0FFF;
   if (controls.count("bypass"))
     bypassed_ = controls["bypass"]->value() >= 0.5f;
 
-  card1_active_ = (pitch_snap_->getValue() > 0.01 || std::abs(formant_shift_->getValue()) > 0.05 ||
-                   vocal_double_->getValue() > 0.01 || harmony_mix_->getValue() > 0.01 ||
-                   vocoder_mix_->getValue() > 0.01);
+  card1_active_ = computeCard1Active();
+  card2_active_ = computeCard2Active();
+  card3_active_ = computeCard3Active();
 
   bool eq_active = eq_on_->getToggleState();
   eq_response_->setActive(eq_active);
@@ -1336,20 +1698,19 @@ void NovaFxConsole::sliderValueChanged(Slider* moved_slider) {
 
   SynthSection::sliderValueChanged(moved_slider);
 
-  if (moved_slider == pitch_snap_.get() || moved_slider == formant_shift_.get() ||
-      moved_slider == vocal_double_.get() || moved_slider == harmony_mix_.get() ||
-      moved_slider == vocoder_mix_.get()) {
-    if (moved_slider == harmony_mix_.get())
-      updateHarmonySelect();
-    else if (moved_slider == vocoder_mix_.get())
-      updateVocoderSelect();
-    bool now_active = (pitch_snap_->getValue() > 0.01 || std::abs(formant_shift_->getValue()) > 0.05 ||
-                       vocal_double_->getValue() > 0.01 || harmony_mix_->getValue() > 0.01 ||
-                       vocoder_mix_->getValue() > 0.01);
-    if (now_active != card1_active_) {
-      card1_active_ = now_active;
-      repaintBackground();
-    }
+  if (moved_slider == harmony_mix_.get())
+    updateHarmonySelect();
+  else if (moved_slider == vocoder_mix_.get())
+    updateVocoderSelect();
+
+  bool c1 = computeCard1Active();
+  bool c2 = computeCard2Active();
+  bool c3 = computeCard3Active();
+  if (c1 != card1_active_ || c2 != card2_active_ || c3 != card3_active_) {
+    card1_active_ = c1;
+    card2_active_ = c2;
+    card3_active_ = c3;
+    repaintBackground();
   }
 }
 
@@ -1461,6 +1822,7 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->endChangeGesture("nova_harmony_mode");
       }
     });
+    harmony_select_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -1487,6 +1849,7 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->endChangeGesture("nova_vocoder_mode");
       }
     });
+    vocoder_select_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -1504,8 +1867,20 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
     PopupItems options;
     for (int i = 0; i < kNumStutterModes; ++i)
       options.addItem(i + 1, kStutterMenu[i], i == stutter_mode_);
+    options.addItem(9, stutter_clean_ ? "[x] Clean Stereo (Full-Range)" : "[ ] Clean Stereo (Full-Range)", stutter_clean_);
     Point<int> pos(stutter_select_btn_->getX(), stutter_select_btn_->getBottom() + 2);
     showPopupSelector(this, pos, options, [this](int selection) {
+      if (selection == 9) {
+        stutter_clean_ = !stutter_clean_;
+        updateStutterSelect();
+        if (parent_gui_ && parent_gui_->getSynth()) {
+          SynthBase* s = parent_gui_->getSynth();
+          s->beginChangeGesture("nova_stutter_clean");
+          s->valueChangedInternal("nova_stutter_clean", stutter_clean_ ? 1.0f : 0.0f);
+          s->endChangeGesture("nova_stutter_clean");
+        }
+        return;
+      }
       if (selection < 1 || selection > kNumStutterModes)
         return;
       stutter_mode_ = selection - 1;
@@ -1517,8 +1892,10 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->valueChangedInternal("nova_stutter_mode", static_cast<vital::mono_float>(stutter_mode_));
         s->endChangeGesture("nova_stutter_mode");
       }
+      card3_active_ = computeCard3Active();
       repaintBackground();
     });
+    stutter_select_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -1560,6 +1937,7 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->endChangeGesture("nova_pump_rate");
       }
     });
+    pump_rate_select_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -1605,13 +1983,19 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->beginChangeGesture("nova_morph_source");
         s->valueChangedInternal("nova_morph_source", static_cast<vital::mono_float>(src));
         s->endChangeGesture("nova_morph_source");
+        s->beginChangeGesture("nova_morph_direction");
         s->valueChangedInternal("nova_morph_direction", static_cast<vital::mono_float>(dir));
+        s->endChangeGesture("nova_morph_direction");
+        s->beginChangeGesture("nova_morph_resolution");
         s->valueChangedInternal("nova_morph_resolution", static_cast<vital::mono_float>(res));
+        s->endChangeGesture("nova_morph_resolution");
         if (src == 3 && s->getEngine() && s->getEngine()->getNovaSpectralMorph())
           s->getEngine()->getNovaSpectralMorph()->triggerFreezeCapture();
       }
+      card3_active_ = computeCard3Active();
       repaintBackground();
     });
+    morph_mode_btn_->setToggleState(morph_source_ > 0, dontSendNotification);
     return;
   }
 
@@ -1649,6 +2033,7 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
         s->endChangeGesture("nova_bus_role");
       }
     });
+    bus_role_btn_->setToggleState(bus_role_ > 0, dontSendNotification);
     return;
   }
 
@@ -1671,14 +2056,19 @@ void NovaFxConsole::buttonClicked(Button* clicked_button) {
       int code = selection - 100;
       key_root_ = std::clamp(code / 16, 0, 11);
       key_scale_ = std::clamp(code % 16, 0, nova_key::kNumScales - 1);
+      pitch_note_mask_ = 0; // reset custom 12-note override when selecting a preset Key/Scale
       if (parent_gui_ && parent_gui_->getSynth()) {
         SynthBase* s = parent_gui_->getSynth();
         s->valueChangedInternal("nova_key_root", static_cast<vital::mono_float>(key_root_));
         s->valueChangedInternal("nova_key_scale", static_cast<vital::mono_float>(key_scale_));
+        s->valueChangedInternal("nova_pitch_note_mask", 0.0f);
         nova_key::writeSessionContextAtomic(key_root_, key_scale_, "nova-fx-console");
       }
       refreshKeyAndSnapshotPills();
+      if (parent_gui_)
+        parent_gui_->updateFullGui();
     });
+    key_pill_btn_->setToggleState(false, dontSendNotification);
     return;
   }
 
@@ -1722,7 +2112,10 @@ void NovaFxConsole::updateStutterSelect() {
   bool active = (idx > 0);
   bool is_flip = (idx == vital::NovaStudioFxProcessor::kModeBeatFlip);
 
-  stutter_select_btn_->setText(kStutShort[idx]);
+  String stut_lbl(kStutShort[idx]);
+  if (stutter_clean_ && (idx == 1 || idx == 2 || idx == 7))
+    stut_lbl += " CLN";
+  stutter_select_btn_->setText(stut_lbl);
   stutter_select_btn_->setUiButton(false);
   if (active) {
     Colour bg = is_flip ? Colour(0xff143023) : Colour(0xff332612);
@@ -1758,11 +2151,11 @@ void NovaFxConsole::updateStutterSelect() {
 void NovaFxConsole::updateMorphButton() {
   String lbl = "MORPH";
   if (morph_source_ == 1)
-    lbl = (morph_dir_ >= 1) ? "MORPH B>A" : (morph_res_ >= 1 ? "MORPH 2K" : "MORPH SC");
+    lbl = (morph_dir_ >= 1) ? "SC B>A" : (morph_res_ >= 1 ? "SC 2K" : "SC 512");
   else if (morph_source_ == 2)
-    lbl = "MORPH SMP";
+    lbl = "SMP";
   else if (morph_source_ == 3)
-    lbl = "MORPH FRZ";
+    lbl = "FRZ";
   morph_mode_btn_->setText(lbl);
   bool active = (morph_source_ > 0);
   morph_mode_btn_->setUiButton(active);
@@ -1886,22 +2279,73 @@ void NovaFxConsole::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
     pump_scope_->setFillColors(scope_col.withAlpha(0.05f), scope_col.withAlpha(0.24f));
 
     // Throttle CPU-side 2D text/meter texture updates to ~30 Hz (and 0 redraws when unchanged!)
+    // Any JUCE component/background mutations are marshalled to the message thread (never on GL thread).
     if ((++telemetry_frame_div_ & 1) == 0) {
       int tel_vmode = std::clamp(static_cast<int>(tel.vocoder_mode.load(std::memory_order_relaxed)), 0, 3);
-      if (tel_vmode != vocoder_mode_) {
-        vocoder_mode_ = tel_vmode;
-        updateVocoderSelect();
+      auto& ctrls_tel = synth->getControls();
+      int live_kr = ctrls_tel.count("nova_key_root")
+                        ? (((static_cast<int>(std::lround(ctrls_tel["nova_key_root"]->value())) % 12) + 12) % 12)
+                        : key_root_;
+      int live_ks = ctrls_tel.count("nova_key_scale")
+                        ? std::clamp(static_cast<int>(std::lround(ctrls_tel["nova_key_scale"]->value())), 0, nova_key::kNumScales - 1)
+                        : key_scale_;
+      if (ctrls_tel.count("nova_pitch_note_mask"))
+        pitch_note_mask_ = static_cast<int>(std::lround(ctrls_tel["nova_pitch_note_mask"]->value())) & 0x0FFF;
+
+      int live_mode = ctrls_tel.count("nova_stutter_mode")
+                          ? std::clamp(static_cast<int>(std::lround(ctrls_tel["nova_stutter_mode"]->value())), 0, kNumStutterModes - 1)
+                          : stutter_mode_;
+      bool live_clean = ctrls_tel.count("nova_stutter_clean")
+                            ? (ctrls_tel["nova_stutter_clean"]->value() >= 0.5f)
+                            : stutter_clean_;
+      bool need_ui_sync = (tel_vmode != vocoder_mode_) ||
+                          (live_mode != stutter_mode_) ||
+                          (live_clean != stutter_clean_) ||
+                          (live_kr != key_root_) ||
+                          (live_ks != key_scale_);
+      if (need_ui_sync) {
+        Component::SafePointer<NovaFxConsole> safe(this);
+        MessageManager::callAsync([safe, tel_vmode, live_mode, live_clean, live_kr, live_ks]() {
+          NovaFxConsole* p = safe.getComponent();
+          if (p == nullptr)
+            return;
+          if (tel_vmode != p->vocoder_mode_) {
+            p->vocoder_mode_ = tel_vmode;
+            p->updateVocoderSelect();
+          }
+          if (live_kr != p->key_root_ || live_ks != p->key_scale_) {
+            p->key_root_ = live_kr;
+            p->key_scale_ = live_ks;
+            p->refreshKeyAndSnapshotPills();
+          }
+          bool mode_changed = (live_mode != p->stutter_mode_);
+          bool clean_changed = (live_clean != p->stutter_clean_);
+          if (mode_changed || clean_changed) {
+            p->stutter_mode_ = live_mode;
+            p->stutter_clean_ = live_clean;
+            p->updateStutterSelect();
+            if (mode_changed) {
+              p->updateCard3FlipVisibility();
+              p->card3_active_ = p->computeCard3Active();
+              p->repaintBackground();
+            }
+          }
+        });
       }
+
       pitch_well_->updateFromTelemetry(
           tel.pitch_detected_midi.load(std::memory_order_relaxed),
+          tel.pitch_target_midi.load(std::memory_order_relaxed),
+          tel.pitch_raw_error_cents.load(std::memory_order_relaxed),
           tel.pitch_error_cents.load(std::memory_order_relaxed),
           tel.harmony_active_voices.load(std::memory_order_relaxed),
           static_cast<float>(pitch_snap_->getValue()),
-          key_root_,
-          key_scale_,
+          live_kr,
+          live_ks,
+          pitch_note_mask_,
           static_cast<float>(harmony_mix_->getValue()),
           static_cast<float>(vocoder_mix_->getValue()),
-          vocoder_mode_,
+          tel_vmode,
           tel.vocoder_midi_held.load(std::memory_order_relaxed));
 
       dyn_overlay_->updateFromTelemetry(
@@ -1910,20 +2354,10 @@ void NovaFxConsole::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
           tel.deess_gr_db.load(std::memory_order_relaxed));
 
       uint32_t raw_stut = tel.active_stutter_step.load(std::memory_order_relaxed);
-      auto& ctrls = synth->getControls();
-      if (ctrls.count("nova_stutter_mode")) {
-        int live_mode = std::clamp(static_cast<int>(std::lround(ctrls["nova_stutter_mode"]->value())), 0, kNumStutterModes - 1);
-        if (live_mode != stutter_mode_) {
-          stutter_mode_ = live_mode;
-          updateStutterSelect();
-          updateCard3FlipVisibility();
-          repaintBackground();
-        }
-      }
-      if (ctrls.count("nova_flip_bars"))
-        flip_bars_idx_ = std::clamp(static_cast<int>(std::lround(ctrls["nova_flip_bars"]->value())), 0, 2);
-      if (ctrls.count("nova_flip_mask"))
-        flip_mask_ = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(ctrls["nova_flip_mask"]->value())), 0, 65535));
+      if (ctrls_tel.count("nova_flip_bars"))
+        flip_bars_idx_ = std::clamp(static_cast<int>(std::lround(ctrls_tel["nova_flip_bars"]->value())), 0, 2);
+      if (ctrls_tel.count("nova_flip_mask"))
+        flip_mask_ = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(ctrls_tel["nova_flip_mask"]->value())), 0, 65535));
 
       if (stutter_mode_ == vital::NovaStudioFxProcessor::kModeBeatFlip) {
         int play_step = static_cast<int>((raw_stut >> 8) & 0x0Fu);
@@ -1938,7 +2372,9 @@ void NovaFxConsole::renderOpenGlComponents(OpenGlWrapper& open_gl, bool animate)
             tel.fx_duck_gr_db.load(std::memory_order_relaxed),
             raw_stut,
             static_cast<float>(tape_warmth_->getValue()),
-            static_cast<float>(air_exciter_->getValue()));
+            static_cast<float>(air_exciter_->getValue()),
+            morph_source_,
+            static_cast<float>(morph_amount_->getValue()));
       }
 
       bus_overlay_->updateFromTelemetry(

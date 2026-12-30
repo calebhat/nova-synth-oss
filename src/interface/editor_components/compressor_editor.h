@@ -20,6 +20,7 @@
 
 #include "line_generator.h"
 #include "open_gl_component.h"
+#include "open_gl_image_component.h"
 #include "open_gl_multi_quad.h"
 #include "synth_slider.h"
 #include "synth_module.h"
@@ -71,9 +72,9 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     void setSizeRatio(float ratio) { size_ratio_ = ratio; }
     void setAllValues(vital::control_map& controls);
 
-    void setHighBandActive(bool active) { high_band_active_ = active; }
-    void setLowBandActive(bool active) { low_band_active_ = active; }
-    void setActive(bool active) { active_ = active; }
+    void setHighBandActive(bool active);
+    void setLowBandActive(bool active);
+    void setActive(bool active);
 
   private:
     enum DragPoint {
@@ -121,6 +122,26 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     void setHighLowerRatio(float ratio);
 
     String formatValue(float value);
+    void beginDragGesture(DragPoint point, bool all_thresholds);
+    void endDragGesture();
+
+    class MeterOverlay : public OpenGlImageComponent {
+      public:
+        MeterOverlay();
+        bool updateState(bool active, bool low_active, bool high_active,
+                         float low_gr_db, float band_gr_db, float high_gr_db,
+                         float size_ratio);
+        void paint(Graphics& g) override;
+
+      private:
+        bool active_ = true;
+        bool low_active_ = true;
+        bool high_active_ = true;
+        float low_gr_db_ = 0.0f;
+        float band_gr_db_ = 0.0f;
+        float high_gr_db_ = 0.0f;
+        float size_ratio_ = 1.0f;
+    };
 
     DragPoint getHoverPoint(const MouseEvent& e);
     float getYForDb(float db);
@@ -132,6 +153,8 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     SynthSection* section_parent_;
 
     DragPoint hover_;
+    DragPoint active_drag_point_;
+    bool drag_all_thresholds_;
     Point<int> last_mouse_position_;
 
     OpenGlQuad hover_quad_;
@@ -139,6 +162,8 @@ class CompressorEditor : public OpenGlComponent, public SynthSlider::SliderListe
     OpenGlMultiQuad output_dbs_;
     OpenGlMultiQuad thresholds_;
     OpenGlMultiQuad ratio_lines_;
+    MeterOverlay meter_overlay_;
+    int meter_frame_div_;
 
     float low_upper_threshold_;
     float band_upper_threshold_;

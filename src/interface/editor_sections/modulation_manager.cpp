@@ -1178,7 +1178,7 @@ void ModulationManager::triggerArrivalPulse(const std::string& param_name, const
 Rectangle<float> ModulationManager::getBackBreadcrumbBounds() const {
   if (!isBackBreadcrumbActive())
     return Rectangle<float>();
-  float ratio = std::max(0.85f, getSizeRatio());
+  float ratio = std::max(0.55f, getSizeRatio());
   std::string txt = "< BACK TO " + return_tab_label_;
   float h = std::round(24.0f * ratio);
   float text_w = Fonts::instance()->proportional_regular()
@@ -1511,7 +1511,8 @@ void ModulationManager::rebuildPopoverRows() {
     r.destination_name = conns[i]->destination_name;
     r.row_bounds = Rectangle<float>(x, y, row_w, row_h);
 
-    float btn_w = std::round(22.0f * ratio);
+    float btn_w = std::round(24.0f * ratio);
+    float byp_w = std::round(28.0f * ratio);
     float jump_w = std::round(20.0f * ratio);
     float rem_w = std::round(18.0f * ratio);
     float btn_gap = std::round(2.0f * ratio);
@@ -1519,7 +1520,7 @@ void ModulationManager::rebuildPopoverRows() {
     float by = y + std::round(2.0f * ratio);
     float rx = x + row_w - btn_gap;
     r.remove_bounds  = Rectangle<float>(rx - rem_w, by, rem_w, btn_h); rx -= (rem_w + btn_gap);
-    r.bypass_bounds  = Rectangle<float>(rx - btn_w, by, btn_w, btn_h); rx -= (btn_w + btn_gap);
+    r.bypass_bounds  = Rectangle<float>(rx - byp_w, by, byp_w, btn_h); rx -= (byp_w + btn_gap);
     r.stereo_bounds  = Rectangle<float>(rx - btn_w, by, btn_w, btn_h); rx -= (btn_w + btn_gap);
     r.bipolar_bounds = Rectangle<float>(rx - btn_w, by, btn_w, btn_h); rx -= (btn_w + btn_gap);
     r.jump_bounds    = Rectangle<float>(rx - jump_w, by, jump_w, btn_h);
@@ -1536,7 +1537,7 @@ void ModulationManager::rebuildPopoverRows() {
 Rectangle<float> ModulationManager::getMapBannerBounds() const {
   if (armed_map_source_ == nullptr)
     return Rectangle<float>();
-  float ratio = std::max(0.85f, getSizeRatio());
+  float ratio = std::max(0.55f, getSizeRatio());
   float w = std::min(430.0f * ratio, static_cast<float>(getWidth()) - 40.0f);
   float h = std::round(26.0f * ratio);
   float x = (static_cast<float>(getWidth()) - w) * 0.5f;
@@ -1548,7 +1549,7 @@ Rectangle<float> ModulationManager::getMapDoneButtonBounds() const {
   Rectangle<float> banner = getMapBannerBounds();
   if (banner.isEmpty())
     return Rectangle<float>();
-  float ratio = std::max(0.85f, getSizeRatio());
+  float ratio = std::max(0.55f, getSizeRatio());
   float btn_w = std::round(58.0f * ratio);
   float pad = std::round(3.0f * ratio);
   return Rectangle<float>(banner.getRight() - btn_w - pad, banner.getY() + pad,
@@ -3802,10 +3803,22 @@ void ModulationManager::buildSpotlightAndOverlayPass(float full_w, float full_h)
     std::string src = armed_map_source_->getName().toStdString();
     Colour fam_col = ModulationPalette::getPaletteForSource(src).primary;
     Rectangle<float> banner = getMapBannerBounds();
-    std::string msg = "MAP " + mod_mgr_detail::formatSourceTitle(synth, src) + " | DRAG ANY KNOB | ESC";
-    addFloatingPill(banner, msg, fam_col, Colour(0xfff2f5f9));
-
     Rectangle<float> done_btn = getMapDoneButtonBounds();
+    std::string msg = "MAP " + mod_mgr_detail::formatSourceTitle(synth, src) + " | DRAG ANY KNOB | ESC";
+    if (oq < overlay_quads_->maxQuads() && pill_slot < ModulationChipAtlas::kNumPillSlots) {
+      overlay_quads_->setCoordinates(oq, -1.0f, -1.0f, 2.0f, 2.0f);
+      overlay_quads_->setQuadPixelBounds(oq, banner, full_w, full_h);
+      overlay_quads_->setShaderValues(oq, 0.0f, 0.0f, 0.0f, 0.35f);
+      overlay_quads_->setAuxValues(oq, 0.0f, 0.0f, 5.0f, 0.0f);
+      overlay_quads_->setQuadColor(oq, fam_col);
+      oq++;
+
+      Rectangle<float> text_rect = banner.withTrimmedRight(done_btn.getWidth() + 6.0f);
+      overlay_atlas_->updatePillSlot(pill_slot, msg, fam_col.withAlpha(0.0f), Colour(0xfff2f5f9), false,
+                                     text_rect.getWidth(), text_rect.getHeight());
+      overlay_atlas_->addSlotDraw(ModulationChipAtlas::kPillSlotStart + pill_slot, text_rect, full_w, full_h);
+      pill_slot++;
+    }
     if (oq < overlay_quads_->maxQuads() && pill_slot < ModulationChipAtlas::kNumPillSlots) {
       overlay_quads_->setCoordinates(oq, -1.0f, -1.0f, 2.0f, 2.0f);
       overlay_quads_->setQuadPixelBounds(oq, done_btn, full_w, full_h);

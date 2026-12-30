@@ -48,6 +48,7 @@ namespace vital {
       bool hasAnyEffectOn() const;
       bool hasTailEffectOn() const;
       bool isDistortionOn() const;
+      float getLastGrDb() const noexcept;
       void setTelemetry(NovaFxTelemetry* telemetry) noexcept { telemetry_ = telemetry; }
 
     protected:
@@ -69,6 +70,26 @@ namespace vital {
           s.z1 = b1 * x - a1 * y + s.z2;
           s.z2 = b2 * x - a2 * y;
           return y;
+        }
+      };
+
+      struct DynSvfState {
+        double ic1 = 0.0;
+        double ic2 = 0.0;
+        void reset() { ic1 = 0.0; ic2 = 0.0; }
+      };
+
+      struct DynSvfCoeffs {
+        double k = 1.0;
+        double a1 = 0.0, a2 = 0.0, a3 = 0.0;
+        void set(double freq_hz, double sr, double q);
+        inline double tickBandPass(double x, DynSvfState& s) const {
+          double v3 = x - s.ic2;
+          double v1 = a1 * s.ic1 + a2 * v3;
+          double v2 = s.ic2 + a2 * s.ic1 + a3 * v3;
+          s.ic1 = 2.0 * v1 - s.ic1;
+          s.ic2 = 2.0 * v2 - s.ic2;
+          return k * v1;
         }
       };
 
@@ -96,8 +117,8 @@ namespace vital {
       double exp_rms_sq_, exp_gr_db_, last_exp_gr_db_;
       DynBiquadCoeffs mud_det_coeffs_, sib_det_coeffs_, vowel_lp_coeffs_;
       DynBiquadState mud_det_state_, sib_det_state_, vowel_lp_state_;
-      DynBiquadCoeffs mud_eq_coeffs_, deess_eq_coeffs_;
-      DynBiquadState mud_eq_l_, mud_eq_r_, deess_eq_l_, deess_eq_r_;
+      DynSvfCoeffs mud_svf_coeffs_, deess_svf_coeffs_;
+      DynSvfState mud_svf_l_, mud_svf_r_, deess_svf_l_, deess_svf_r_;
       double mud_env_, broadband_env_, sib_env_, vowel_env_;
       double mud_gain_env_, deess_gain_env_;
       double last_mud_cut_db_, last_deess_cut_db_;
@@ -105,8 +126,6 @@ namespace vital {
       double dry_vocal_env_;
       double fx_duck_gain_smooth_;
       std::vector<poly_float> dyn_scratch_;
-      std::vector<poly_float> wet_pre_scratch_;
-      std::vector<poly_float> wet_post_scratch_;
       NovaFxTelemetry* telemetry_ = nullptr;
 
       JUCE_LEAK_DETECTOR(ReorderableEffectChain)
